@@ -1,0 +1,69 @@
+# Küchenplaner
+
+*Küchen im Browser planen. Das IFC ist das Modell, ifc-lite zeigt es.*
+
+Ein Raum, eine Bibliothek nach Schweizer und europäischen Normmassen, Elemente,
+die an Wände und Nachbarn andocken, laufende Prüfungen, Grundriss, Ansichten,
+3D, Stückliste mit Richtpreisen und ein IFC4 zum Weitergeben. Alles läuft im
+Browser, nichts verlässt den Rechner.
+
+## Was es kann
+
+- **Raum**: Rechteck, L-Raum oder frei; Ecken und Wände im Plan ziehen,
+  Doppelklick setzt einen Knick, Fenster und Türen entlang der Wand schieben.
+  Oder **aus einem IFC laden**: ifc-lite liest das Modell, man wählt einen
+  Raum (IfcSpace), seine Grundfläche wird zum Raum, Fenster und Türen an seinen
+  Wänden zu Öffnungen.
+- **Masssystem**: SMS (Schweizer Masssystem, Raster 55 cm) und EURO (60 cm),
+  umschaltbar; Normbreiten werden dabei umgerechnet.
+- **Vorschlag**: Einzeilig, Zweizeilig, L, U, L mit Insel. Regeln: Spüle unters
+  Fenster, Geschirrspüler daneben, Kochfeld mit Abstellflächen und Abstand zur
+  Spüle, Hochschränke ans Ende eines Laufs, Dampfabzug übers Kochfeld,
+  Oberbau nicht vor Fenstern, nichts im Schwenkbereich einer Türe.
+- **Clevere Lösungen**: Eck-Vorratsschrank mit schräger Falttüre,
+  Geräteschrank mit Einschwenktüren, Aufsatzschrank auf der Abdeckung,
+  Oberschrank mit Absenklift oder Faltklappe, unsichtbares Induktionsfeld unter
+  der Keramikabdeckung, Kochfeld mit Abzug, Geschirrspüler hoch, Sitzbank,
+  Sockelschubladen, Hoch- und Oberbau bis an die Decke, Glasrückwand.
+- **Schreinerarbeit nach Mass**: Nischenschränke unten, hoch und oben in
+  jeder Grösse und mit Türe, Schubladen, offen oder als Blende; Nischenregal;
+  Blenden. «Lücken schliessen» füllt Lücken in den Zeilen mit Passleisten oder
+  Schränken nach Mass. Eine eigene Schreinerliste mit Notizen.
+- **Prüfung**, laufend: Kollisionen, Elemente in der Wand, vor Fenstern, im
+  Türbereich, Arbeitsdreieck (Seiten 1.20–2.70 m, Summe bis 7.90 m),
+  Abstellflächen neben Kochfeld und Spüle, Rüstfläche dazwischen,
+  Geschirrspüler neben der Spüle, Kühlschrank nicht neben dem Kochfeld,
+  Dampfabzug, Bewegungsfläche vor den Zeilen (1.20 m, hindernisfrei nach SIA 500
+  1.40 m), passende Abdeckung, Lücken, Sondermasse. Richtwerte aus der
+  Küchenplanung, keine Normtexte.
+- **Grundriss** schwarz-weiss mit Kettenmassen, Oberbau gestrichelt,
+  Türschwenk, Arbeitsdreieck. Farbe nur, wo sie etwas bedeutet.
+- **Ansichten** jeder Wand mit Fronten, Griffen, Höhen- und Breitenketten.
+- **3D**: Der Plan wird als IFC4 geschrieben, ifc-lite (`@ifc-lite/geometry`,
+  Rust als WebAssembly) liest ihn zurück, three.js zeichnet. Puppenhaus-Ansicht,
+  Linien, Klick wählt im Plan.
+- **Stückliste** mit Richtpreisen (Preisniveau, Front, Abdeckung), Montage,
+  MWST, als CSV.
+- **IFC4**: Schränke `IfcFurniture`, Geräte `IfcElectricAppliance`
+  (DISHWASHER, FRIDGE_FREEZER, ELECTRICCOOKER), Spüle `IfcSanitaryTerminal`
+  SINK, Abdeckung `IfcSystemFurnitureElement` WORKSURFACE mit Ausschnitten als
+  `IfcBooleanResult`; Wände mit Öffnungen, Fenster, Türen, Raum. Je Element ein
+  `ADMP_Kueche`-Set mit Massen und Richtpreis, klassiert nach BKP 258.
+  Stabile GlobalIds.
+
+## Entwicklung
+
+```bash
+npm install
+npm run dev            # http://localhost:5173
+npm test               # Vorschläge, Prüfungen, IFC durch ifc-lite, Raum aus IFC
+npm run build          # dist/ zum Hosten
+npm run build:single   # dist-single/index.html: eine Datei mit eingebettetem ifc-lite
+```
+
+Hosting siehe [docs/hosting.md](docs/hosting.md), die Recherche zu den
+cleveren Lösungen in [docs/trends.md](docs/trends.md).
+
+## Lizenz
+
+MPL-2.0

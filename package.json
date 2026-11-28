@@ -1,0 +1,33 @@
+{
+  "name": "kitcheneer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Küchenplaner im Browser: Raum, Schweizer Normmasse, Prüfungen, Grundriss, Ansichten und 3D, Stückliste und IFC – das IFC ist das Modell, ifc-lite zeigt es",
+  "type": "module",
+  "license": "MPL-2.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:single": "vite build --mode single",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ifc-lite/geometry": "^8.4.0",
+    "@ifc-lite/wasm": "^13.1.0",
+    "lucide-preact": "^1.82.0",
+    "preact": "^11.2.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.29.13",
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}
