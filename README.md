@@ -30,6 +30,33 @@ Handtuchradiator. Sanitärobjekte gehen als `IfcSanitaryTerminal`
 `IfcElectricAppliance` WASHINGMACHINE / TUMBLEDRYER, der Radiator als
 `IfcSpaceHeater`.
 
+## Abgleich mit Anbietern
+
+Der Reiter **Anbieter** legt die Planung neben das, was es fertig zu kaufen
+gibt:
+
+- je Element ein passendes Produkt mit Mass und einem Link in den Shop;
+- was abweicht (55er-Raster, Tiefe, Höhe, Sockel, Arbeitshöhe) und welche
+  Wege es gibt (nächste Breite, kleinere Breite mit Passstück, zwei
+  Elemente);
+- was der Anbieter gar nicht führt.
+
+«Variante anlegen» legt den Raum ein zweites Mal an, auf die Masse des
+Anbieters gebracht. Jede Zeile bleibt dabei höchstens so lang wie vorher,
+Eckschränke bleiben in der Ecke, und Reste werden zu Passstücken. So lassen
+sich Plan, 3D, Prüfung und Stückliste der beiden Fassungen vergleichen.
+
+| Anbieter | Für | Was abgeglichen wird |
+|---|---|---|
+| **IKEA** | Küche, Hauswirtschaft, Bad | METOD: Breiten 20–80 cm, Korpus 80 cm auf 8 cm Beinen, Oberschränke 37 cm tief, Hochschränke 200/220 cm. GODMORGON: Waschbeckenschränke 40–100 cm, Spiegel- und Hochschrank. |
+| **Waschturm.de** | Hauswirtschaft, Bad | Schränke, die Waschmaschine und Trockner erhöhen: Original (eine Maschine), Slimline (übereinander), Twin (nebeneinander), Schrankwand. Die Auswahl richtet sich nach Raumhöhe und freier Wandlänge, Preise in EUR. |
+
+Die Masse stammen von den Seiten der Anbieter und sind mit Datum hinterlegt
+(`src/vendors/`). Keiner der beiden Anbieter hat eine offene Schnittstelle.
+Preise und Lieferbarkeit gelten deshalb im Shop. Ein weiterer Anbieter ist
+ein Modul vom Typ `Vendor` mit `match` und optional `adapt`, eingetragen in
+`src/vendors/index.ts`.
+
 ## Was die Küche kann
 
 

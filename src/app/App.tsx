@@ -16,8 +16,9 @@ import { Elevations } from './Elevations.js';
 import { Side } from './Side.js';
 import { Inspector } from './Inspector.js';
 import { BomSheet, IfcSheet } from './Sheets.js';
+import { VendorSheet } from './Vendors.js';
 
-type Tab = 'plan' | 'ansichten' | '3d' | 'liste' | 'ifc';
+type Tab = 'plan' | 'ansichten' | '3d' | 'liste' | 'anbieter' | 'ifc';
 
 export interface AppProps {
   /** Rooms to start with instead of the ones kept in the browser. */
@@ -120,6 +121,7 @@ export function App({ initial, host }: AppProps = {}) {
               ['ansichten', 'Ansichten'],
               ['3d', '3D'],
               ['liste', 'Stückliste'],
+              ['anbieter', 'Anbieter'],
               ['ifc', 'IFC'],
             ] as Array<[Tab, string]>
           ).map(([k, l]) => (
@@ -173,6 +175,17 @@ export function App({ initial, host }: AppProps = {}) {
             </>
           )}
           {tab === 'liste' && <BomSheet project={project} onSelect={setSelected} />}
+          {tab === 'anbieter' && (
+            <VendorSheet
+              project={project}
+              onSelect={setSelected}
+              onVariant={(variant, changes) => {
+                store.setBook((b) => ({ ...b, rooms: [...b.rooms, { ...variant, id: uid('r') }], active: b.rooms.length }));
+                setSelected(null);
+                toast(`${variant.name} angelegt: ${changes.length} Änderungen. Das Original bleibt unverändert.`);
+              }}
+            />
+          )}
           {tab === 'ifc' && <IfcSheet project={project} ifc={ifc} book={book} />}
         </div>
       </main>
