@@ -8,7 +8,7 @@
  */
 
 import type { JSX } from 'preact';
-import { CATALOG, bandOf, carcassTop, wallOf, zRange, type Item, type Project } from '../model.js';
+import { CATALOG, bandOf, carcassRange, carcassTop, hasPlinth, wallOf, zRange, type Item, type Project } from '../model.js';
 import { onWall } from '../layout.js';
 
 const INK = '#1b1d17';
@@ -39,10 +39,78 @@ export function frontsOf(it: Item, p: Project): Part[] {
       rows(W / 2, W, a, b, [1], handle);
     } else rows(0, W, a, b, [1], handle);
   };
+  const [cb, ctop] = carcassRange(it, s);
   switch (it.type) {
     case 'unterschrank':
     case 'spuele':
+    case 'ausguss':
       doors(ph, ct, 'top');
+      break;
+    case 'waschmaschine':
+    case 'tumbler': {
+      const hgt = Math.min(850, ct - 5);
+      out.push({ x0: 0, x1: W, z0: hgt - 110, z1: hgt, kind: 'plate' });
+      out.push({ x0: W / 2 - 170, x1: W / 2 + 170, z0: (hgt - 110) / 2 + 40 - 170, z1: (hgt - 110) / 2 + 40 + 170, kind: 'glass' });
+      break;
+    }
+    case 'waschturm': {
+      rows(0, W, ph, 380, [1], 'top');
+      out.push({ x0: 19, x1: W - 19, z0: 380, z1: Math.min(z1 - 60, 2080), kind: 'open' });
+      out.push({ x0: W / 2 - 165, x1: W / 2 + 165, z0: 380 + 425 - 205, z1: 380 + 425 + 125, kind: 'glass' });
+      out.push({ x0: W / 2 - 165, x1: W / 2 + 165, z0: 1230 + 425 - 205, z1: 1230 + 425 + 125, kind: 'glass' });
+      rows(0, W, Math.min(z1 - 60, 2080), z1, [1], 'bottom');
+      break;
+    }
+    case 'waeschesammler':
+      rows(0, W, ph, ct, [1], 'top');
+      break;
+    case 'buegelstation':
+    case 'putzschrank':
+      rows(0, W, ph, z1, [1], 'vertical');
+      break;
+    case 'bad_hoch':
+      rows(0, W, z0, z1, [1], 'vertical');
+      break;
+    case 'waschtisch':
+    case 'waschtisch_doppel': {
+      const n = CATALOG[it.type].basins ?? 1;
+      for (let k = 0; k < n; k++) rows((W * k) / n, (W * (k + 1)) / n, cb, ctop, [1, 1]);
+      break;
+    }
+    case 'bad_unter':
+      if (W >= 800) {
+        rows(0, W / 2, cb, ctop, [1, 1]);
+        rows(W / 2, W, cb, ctop, [1, 1]);
+      } else rows(0, W, cb, ctop, [1, 1]);
+      break;
+    case 'spiegelschrank': {
+      const n = W >= 800 ? (W >= 1400 ? 3 : 2) : 1;
+      for (let k = 0; k < n; k++) out.push({ x0: (W * k) / n, x1: (W * (k + 1)) / n, z0: z0 + 30, z1, kind: 'glass' });
+      out.push({ x0: 20, x1: W - 20, z0, z1: z0 + 28, kind: 'plate' });
+      break;
+    }
+    case 'trockenlift':
+      out.push({ x0: 0, x1: W, z0, z1, kind: 'steel' });
+      break;
+    case 'wc':
+      out.push({ x0: W / 2 - 120, x1: W / 2 + 120, z0: 980, z1: 1140, kind: 'plate' });
+      out.push({ x0: W / 2 - 180, x1: W / 2 + 180, z0: 300, z1: 440, kind: 'plate' });
+      break;
+    case 'dusche':
+      out.push({ x0: 0, x1: W * 0.45, z0: 6, z1, kind: 'open' });
+      out.push({ x0: W * 0.45, x1: W, z0: 6, z1, kind: 'open' });
+      break;
+    case 'dusche_walkin':
+      out.push({ x0: 0, x1: W - 650, z0: 6, z1, kind: 'open' });
+      break;
+    case 'badewanne':
+      out.push({ x0: 0, x1: W, z0: 0, z1: z1 - 30, kind: 'plate' });
+      break;
+    case 'vorwand':
+      out.push({ x0: W / 2 - 220, x1: W / 2 + 220, z0: 750, z1: 1000, kind: 'open' });
+      break;
+    case 'handtuchradiator':
+      for (let zz = z0 + 40; zz < z1 - 30; zz += 140) out.push({ x0: 25, x1: W - 25, z0: zz, z1: zz + 22, kind: 'steel' });
       break;
     case 'schubladen':
     case 'kochfeld':
@@ -196,12 +264,13 @@ function Elevation({ project, wall, selected, onSelect }: { project: Project; wa
   }
 
   const its = project.items.map((it) => ({ it, at: onWall(room, wall, it, 40) })).filter((x) => x.at) as Array<{ it: Item; at: { s: number } }>;
-  const order = (it: Item) => ({ unter: 1, hoch: 2, frei: 3, ober: 4 })[bandOf(it)];
+  const order = (it: Item) => ({ unter: 1, wand: 1, hoch: 2, frei: 3, ober: 4 })[bandOf(it)];
   its.sort((a, b) => order(a.it) - order(b.it));
 
   // Worktop band: over the base units.
   for (const { it, at } of its) {
     if (bandOf(it) !== 'unter' || it.type === 'passleiste') continue;
+    // The worktop over machines and vanities too.
     els.push(<rect key={`wt${it.id}`} x={X(at.s + it.w)} y={Y(s.worktopHeight)} width={it.w} height={s.worktopThickness} fill="#fff" stroke={INK} stroke-width={0.9} {...nss} />);
     if (s.splashback) els.push(<rect key={`sb${it.id}`} x={X(at.s + it.w)} y={Y(s.upperBottom)} width={it.w} height={s.upperBottom - s.worktopHeight} fill="url(#hatch)" stroke="none" />);
   }
@@ -213,9 +282,9 @@ function Elevation({ project, wall, selected, onSelect }: { project: Project; wa
     const col = isSel ? '#5b6957' : INK;
     const x = (lx: number) => X(at.s + lx);
     const g: JSX.Element[] = [];
-    const bottom = band === 'unter' || band === 'hoch' ? (it.type === 'passleiste' ? s.plinthHeight : s.plinthHeight) : z0;
+    const bottom = band === 'unter' || band === 'hoch' ? carcassRange(it, s)[0] : z0;
     const top = band === 'unter' ? carcassTop(s) : z1;
-    if (band === 'unter' || band === 'hoch') {
+    if (hasPlinth(it)) {
       // Plinth, set back.
       g.push(<rect x={x(it.w)} y={Y(s.plinthHeight)} width={it.w} height={s.plinthHeight} fill={s.plinthDrawers ? '#fff' : '#ecebe6'} stroke={FINE} stroke-width={0.5} {...nss} />);
     }
@@ -243,7 +312,7 @@ function Elevation({ project, wall, selected, onSelect }: { project: Project; wa
         }
       }
     }
-    if (s.toCeiling && (band === 'hoch' || (band === 'ober' && it.type !== 'regal' && it.type !== 'sonder_regal')) && z1 < H - 30) {
+    if (s.toCeiling && ((band === 'hoch' && hasPlinth(it)) || (band === 'ober' && !['regal', 'sonder_regal', 'spiegelschrank', 'trockenlift'].includes(it.type))) && z1 < H - 30) {
       g.push(<rect x={x(it.w)} y={Y(H)} width={it.w} height={H - z1} fill="#fff" stroke={FINE} stroke-width={0.6} {...nss} />);
     }
     const label = CATALOG[it.type].short;

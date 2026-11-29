@@ -47,7 +47,15 @@ export default defineConfig(({ mode }) => ({
   plugins: [preact(), skipFullIfcLite(), ...(mode === 'single' ? [inlineIfcLite(), viteSingleFile()] : [])],
   resolve: { alias: [{ find: /^@ifc-lite\/wasm$/, replacement: '@ifc-lite/wasm/core' }] },
   worker: { format: 'es' },
-  build: {
+  build: mode === 'lib' ? {
+    // The discipline package for a host: ifc-lite stays the host's (peer dependency), the rest is bundled.
+    outDir: 'dist-lib',
+    copyPublicDir: false,
+    lib: { entry: 'src/extension.tsx', formats: ['es'], fileName: 'admp-interiors', cssFileName: 'admp-interiors' },
+    rollupOptions: { external: [/^@ifc-lite\//] },
+    target: 'es2022',
+    chunkSizeWarningLimit: 8000,
+  } : {
     outDir: mode === 'single' ? 'dist-single' : 'dist',
     assetsInlineLimit: mode === 'single' ? 100_000_000 : 4096,
     chunkSizeWarningLimit: 8000,

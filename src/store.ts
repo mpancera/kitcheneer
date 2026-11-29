@@ -2,37 +2,70 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** The project in the page: undo and redo, kept in the browser between visits. */
+/**
+ * The rooms in the page: a set of rooms (kitchen, utility room, bathroom …),
+ * one of them open, with undo and redo over all of them, kept in the browser
+ * between visits.
+ */
 
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { defaultSettings, demoRoom, type Project } from './model.js';
-import { propose } from './layout.js';
+import { uid, type PackageId, type Project } from './model.js';
+import { demoOf, emptyRoom, settingsFor } from './packages/index.js';
 
-const KEY = 'admp-kuechenplaner:v1';
+const KEY = 'admp-interiors:v2';
+const OLD_KEY = 'admp-kuechenplaner:v1';
 
-export function demoProject(): Project {
-  const p: Project = { version: 1, name: 'Küche Beispiel', room: demoRoom(), items: [], settings: defaultSettings('SMS') };
-  p.items = propose(p, 'insel').items;
-  return p;
+export interface Book {
+  version: 2;
+  name: string;
+  rooms: Project[];
+  active: number;
 }
 
-function load(): Project {
+/** A kitchen example, kept for the single-room callers. */
+export function demoProject(): Project {
+  return demoOf('kueche');
+}
+
+export function demoBook(): Book {
+  return { version: 2, name: 'Wohnung Beispiel', rooms: [demoOf('kueche'), demoOf('hauswirtschaft'), demoOf('bad')], active: 0 };
+}
+
+/** A room read from a file or from storage, with what later versions added. */
+export function normalize(p: Project): Project {
+  const pkg = p.pkg ?? 'kueche';
+  return { ...p, id: p.id ?? uid('r'), pkg, settings: { ...settingsFor(pkg, p.settings?.system ?? 'SMS'), ...p.settings } };
+}
+
+function load(): Book {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const p = JSON.parse(raw) as Project;
-      if (p && p.version === 1 && p.room?.pts?.length >= 3) return { ...p, settings: { ...defaultSettings(p.settings?.system), ...p.settings } };
+      const b = JSON.parse(raw) as Book;
+      if (b && b.version === 2 && b.rooms?.length) return { ...b, rooms: b.rooms.map(normalize), active: Math.min(b.active ?? 0, b.rooms.length - 1) };
+    }
+    const old = localStorage.getItem(OLD_KEY);
+    if (old) {
+      const p = JSON.parse(old) as Project;
+      if (p && p.version === 1 && p.room?.pts?.length >= 3) return { version: 2, name: p.name || 'Wohnung', rooms: [normalize(p)], active: 0 };
     }
   } catch {
     /* private window or blocked storage: start fresh */
   }
-  return demoProject();
+  return demoBook();
 }
 
 export interface Store {
+  book: Book;
+  /** The open room. */
   project: Project;
-  /** Change the project. `transient` changes (a drag in progress) are not undo steps of their own. */
+  /** Change the open room. `transient` changes (a drag in progress) are not undo steps of their own. */
   set: (next: Project | ((p: Project) => Project), opts?: { transient?: boolean }) => void;
+  /** Change the whole set of rooms. */
+  setBook: (next: Book | ((b: Book) => Book)) => void;
+  open: (i: number) => void;
+  addRoom: (pkg: PackageId, example?: boolean) => void;
+  removeRoom: (i: number) => void;
   /** Ends a run of transient changes as one undo step. */
   commit: () => void;
   undo: () => void;
@@ -41,20 +74,19 @@ export interface Store {
   canRedo: boolean;
 }
 
-export function useStore(): Store {
-  const [project, setProject] = useState<Project>(load);
-  const past = useRef<Project[]>([]);
-  const future = useRef<Project[]>([]);
-  const pending = useRef<Project | null>(null);
-  const current = useRef(project);
-  current.current = project;
+export function useStore(initial?: Book): Store {
+  const [book, setState] = useState<Book>(() => (initial ? { ...initial, rooms: initial.rooms.map(normalize) } : load()));
+  const past = useRef<Book[]>([]);
+  const future = useRef<Book[]>([]);
+  const pending = useRef<Book | null>(null);
+  const current = useRef(book);
+  current.current = book;
   const [, tick] = useState(0);
 
-  const set = useCallback<Store['set']>((next, opts) => {
+  const apply = useCallback((value: Book, transient = false) => {
     const prev = current.current;
-    const value = typeof next === 'function' ? next(prev) : next;
     if (value === prev) return;
-    if (opts?.transient) {
+    if (transient) {
       if (!pending.current) pending.current = prev;
     } else {
       past.current.push(pending.current ?? prev);
@@ -63,9 +95,49 @@ export function useStore(): Store {
       future.current = [];
     }
     current.current = value;
-    setProject(value);
+    setState(value);
     tick((t) => t + 1);
   }, []);
+
+  const set = useCallback<Store['set']>((next, opts) => {
+    const b = current.current;
+    const prev = b.rooms[b.active];
+    const value = typeof next === 'function' ? next(prev) : next;
+    if (value === prev) return;
+    const rooms = b.rooms.slice();
+    rooms[b.active] = value;
+    apply({ ...b, rooms }, opts?.transient);
+  }, [apply]);
+
+  const setBook = useCallback<Store['setBook']>((next) => {
+    const value = typeof next === 'function' ? next(current.current) : next;
+    apply(value);
+  }, [apply]);
+
+  const open = useCallback((i: number) => {
+    const b = current.current;
+    if (i === b.active || i < 0 || i >= b.rooms.length) return;
+    // Switching rooms is not an undo step.
+    current.current = { ...b, active: i };
+    setState(current.current);
+    tick((t) => t + 1);
+  }, []);
+
+  const addRoom = useCallback((pkg: PackageId, example = true) => {
+    const b = current.current;
+    const sys = b.rooms[b.active]?.settings.system ?? 'SMS';
+    const r = example ? demoOf(pkg, sys) : emptyRoom(pkg, sys);
+    const same = b.rooms.filter((x) => x.pkg === pkg).length;
+    const room = { ...r, name: same ? `${r.name} ${same + 1}` : r.name };
+    apply({ ...b, rooms: [...b.rooms, room], active: b.rooms.length });
+  }, [apply]);
+
+  const removeRoom = useCallback((i: number) => {
+    const b = current.current;
+    if (b.rooms.length <= 1) return;
+    const rooms = b.rooms.filter((_, k) => k !== i);
+    apply({ ...b, rooms, active: Math.min(b.active > i ? b.active - 1 : b.active, rooms.length - 1) });
+  }, [apply]);
 
   const commit = useCallback(() => {
     if (!pending.current) return;
@@ -80,7 +152,7 @@ export function useStore(): Store {
     if (!prev) return;
     future.current.push(current.current);
     current.current = prev;
-    setProject(prev);
+    setState(prev);
     tick((t) => t + 1);
   }, []);
 
@@ -89,22 +161,35 @@ export function useStore(): Store {
     if (!next) return;
     past.current.push(current.current);
     current.current = next;
-    setProject(next);
+    setState(next);
     tick((t) => t + 1);
   }, []);
 
   useEffect(() => {
     const h = setTimeout(() => {
       try {
-        localStorage.setItem(KEY, JSON.stringify(project));
+        localStorage.setItem(KEY, JSON.stringify(book));
       } catch {
         /* storage blocked: the plan lives on in this tab only */
       }
     }, 300);
     return () => clearTimeout(h);
-  }, [project]);
+  }, [book]);
 
-  return { project, set, commit, undo, redo, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
+  return {
+    book,
+    project: book.rooms[book.active],
+    set,
+    setBook,
+    open,
+    addRoom,
+    removeRoom,
+    commit,
+    undo,
+    redo,
+    canUndo: past.current.length > 0,
+    canRedo: future.current.length > 0,
+  };
 }
 
 export function download(name: string, data: BlobPart, type: string): void {
@@ -118,4 +203,4 @@ export function download(name: string, data: BlobPart, type: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-export const fileSafe = (s: string) => s.normalize('NFKD').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'kueche';
+export const fileSafe = (s: string) => s.normalize('NFKD').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'interiors';

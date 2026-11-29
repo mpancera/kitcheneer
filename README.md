@@ -1,13 +1,37 @@
-# Küchenplaner
+# ADMP Interiors
 
-*Küchen im Browser planen. Das IFC ist das Modell, ifc-lite zeigt es.*
+*Innenausbau im Browser planen: Küche, Hauswirtschaft und Bad. Das IFC ist das
+Modell, ifc-lite zeigt es.*
 
-Ein Raum, eine Bibliothek nach Schweizer und europäischen Normmassen, Elemente,
-die an Wände und Nachbarn andocken, laufende Prüfungen, Grundriss, Ansichten,
-3D, Stückliste mit Richtpreisen und ein IFC4 zum Weitergeben. Alles läuft im
-Browser, nichts verlässt den Rechner.
+Aus dem Küchenplaner ist ein Disziplin-Paket «Innenausbau» geworden: ein
+gemeinsamer Kern (Raum, Bibliothek, Andocken, Prüfungen, Grundriss, Ansichten,
+3D, Stückliste, IFC4) und darauf **Raumpakete** mit eigener Bibliothek, eigenen
+Vorschlägen und eigenen Regeln. Mehrere Räume bilden eine **Wohnung**, die als
+ein IFC mit einem `IfcSpace` je Raum hinausgeht. Alles läuft im Browser, nichts
+verlässt den Rechner.
 
-## Was es kann
+Läuft **standalone** als Web-App oder **eingebettet** als Erweiterung in einem
+ifc-lite-Viewer, siehe [docs/erweiterung.md](docs/erweiterung.md).
+
+## Raumpakete
+
+| Paket | Vorschläge | Eigene Regeln | IFC |
+|---|---|---|---|
+| **Küche** | Einzeilig, Zweizeilig, L, U, L + Insel | Arbeitsdreieck, Abstell- und Rüstflächen, GS neben Spüle, KS nicht neben Kochfeld, Dampfabzug | `ADMP_Kueche`, BKP 258 |
+| **Hauswirtschaft** | Waschzeile, Waschturm, L-Form; Deckentrockner über der freien Fläche | WM nahe Ausguss (< 2 m), Unterbauhöhe 85 cm, 1.20 m Ablage zum Falten, 1.30 m vor dem Bügelschrank, Deckentrockner über 1.95 m und frei darunter, Lüftung | `ADMP_Hauswirtschaft`, BKP 273 / 251 |
+| **Bad** | Kompakt, Familienbad, Hindernisfrei | 20 cm neben der WC-Schüssel; hindernisfrei WC-Achse 45 cm und 80 cm frei daneben, Wendekreis 1.40 m, unterfahrbarer Waschtisch 80 cm; Spiegelschrank über dem Becken; Dusche an die Wand; nichts Nasses vors Fenster | `ADMP_Bad`, BKP 273 / 251 / 271 / 24 |
+
+Neu in der Bibliothek: Waschmaschine, Tumbler, Waschturm, Ausguss,
+Wäschesortierer, Bügelschrank, Putzschrank, Deckentrockner; Waschtisch einfach
+und doppelt (wandhängend), Badunterschrank, Spiegelschrank, Hochschrank Bad,
+WC wandhängend, Dusche und Walk-in, Badewanne, Vorwand mit Nische,
+Handtuchradiator. Sanitärobjekte gehen als `IfcSanitaryTerminal`
+(WASHHANDBASIN, TOILETPAN, SHOWER, BATH, SINK), Maschinen als
+`IfcElectricAppliance` WASHINGMACHINE / TUMBLEDRYER, der Radiator als
+`IfcSpaceHeater`.
+
+## Was die Küche kann
+
 
 - **Raum**: Rechteck, L-Raum oder frei; Ecken und Wände im Plan ziehen,
   Doppelklick setzt einen Knick, Fenster und Türen entlang der Wand schieben.
@@ -58,6 +82,7 @@ npm install
 npm run dev            # http://localhost:5173
 npm test               # Vorschläge, Prüfungen, IFC durch ifc-lite, Raum aus IFC
 npm run build          # dist/ zum Hosten
+npm run build:lib      # dist-lib/admp-interiors.js als Erweiterung
 npm run build:single   # dist-single/index.html: eine Datei mit eingebettetem ifc-lite
 ```
 

@@ -8,7 +8,7 @@
  * with the width, the front and the price level.
  */
 
-import { CATALOG, FRONTS, PRICE_LEVEL, WORKTOPS, bandOf, zRange, type Item, type Project, type Settings } from './model.js';
+import { CATALOG, FRONTS, PRICE_LEVEL, WORKTOPS, bandOf, hasPlinth, zRange, type Item, type Project, type Settings } from './model.js';
 import { worktops } from './layout.js';
 
 export const VAT = 0.081;
@@ -20,7 +20,8 @@ export function priceOf(it: Item, s: Settings): number {
   const front = FRONTS.find((f) => f.key === s.front) ?? FRONTS[0];
   const ref = c.widths[s.system][0];
   const widthFactor = c.band === 'frei' ? it.w / ref : 0.55 + 0.45 * (it.w / ref);
-  const cabinet = c.price * widthFactor * (c.band === 'frei' && it.type === 'tisch' ? 1 : front.price) * level;
+  const fronted = c.band !== 'wand' && !c.noPlinth && it.type !== 'tisch' && it.type !== 'trockenlift';
+  const cabinet = c.price * widthFactor * (fronted ? front.price : 1) * level;
   return cabinet + (c.appliance ?? 0) * level;
 }
 
@@ -57,7 +58,7 @@ export function bom(p: Project): Bom {
     if (g) g.ids.push(it.id);
     else groups.set(k, { it, ids: [it.id] });
   }
-  const order = ['Unterbau', 'Geräte', 'Hochbau', 'Oberbau', 'Frei'];
+  const order = ['Unterbau', 'Geräte', 'Waschen', 'Sanitär', 'Waschtisch', 'Hochbau', 'Möbel', 'Ablage', 'Oberbau', 'Clever', 'Schreiner', 'Frei'];
   const lines: BomLine[] = [];
   const sorted = [...groups.values()].sort((a, b) => order.indexOf(CATALOG[a.it.type].group) - order.indexOf(CATALOG[b.it.type].group) || a.it.type.localeCompare(b.it.type) || b.it.w - a.it.w);
   for (const { it, ids } of sorted) {
@@ -96,12 +97,12 @@ export function bom(p: Project): Bom {
     });
   }
   // Plinth: along the fronts of base and tall units.
-  const plinth = items.filter((it) => bandOf(it) === 'unter' || bandOf(it) === 'hoch').reduce((a, it) => a + it.w, 0);
+  const plinth = items.filter((it) => hasPlinth(it)).reduce((a, it) => a + it.w, 0);
   if (plinth > 0) {
     const price = 85 * level;
     lines.push({ pos: '', group: 'Zubehör', text: `Sockel ${s.plinthHeight / 10} cm, zurückversetzt`, size: '', qty: Math.round(plinth / 10) / 100, unit: 'm', price, total: (price * plinth) / 1000, items: [] });
   }
-  const sidePanels = Math.max(0, countRunEnds(p));
+  const sidePanels = p.pkg === 'bad' ? 0 : Math.max(0, countRunEnds(p));
   if (sidePanels) {
     const price = 160 * level;
     lines.push({ pos: '', group: 'Zubehör', text: 'Seitenwange an offenen Enden', size: '', qty: sidePanels, unit: 'Stk', price, total: price * sidePanels, items: [] });
@@ -144,7 +145,19 @@ function frontCount(it: Item): number {
     case 'tisch':
     case 'regal':
     case 'passleiste':
+    case 'waschmaschine':
+    case 'tumbler':
+    case 'wc':
+    case 'dusche':
+    case 'dusche_walkin':
+    case 'badewanne':
+    case 'vorwand':
+    case 'handtuchradiator':
+    case 'trockenlift':
       return 0;
+    case 'waschtisch':
+    case 'waschtisch_doppel':
+      return (CATALOG[it.type].basins ?? 1) * 2;
     default:
       return 1;
   }

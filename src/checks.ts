@@ -3,9 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * What a kitchen planner checks before a plan goes out. The values are
- * common planning guides, not a standard's text; each finding says which rule
- * it applies and with which number, so a planner can disagree.
+ * What a planner checks before a plan goes out. The values are common
+ * planning guides, not a standard's text; each finding says which rule it
+ * applies and with which number, so a planner can disagree.
+ *
+ * `coreRules` hold for every room: inside the room, no collisions, windows,
+ * doors, room to move. `kitchenRules` are the kitchen's own; the bathroom and
+ * the utility room bring theirs in their packages.
  */
 
 import {
@@ -34,9 +38,26 @@ export interface Triangle {
   sum: number;
 }
 
-const m = (mm: number) => `${(mm / 1000).toFixed(2)} m`;
+export type Push = (f: Omit<Finding, 'id'>) => void;
 
-const HOBS: ItemType[] = ['kochfeld', 'backofen', 'kochfeld_unsichtbar', 'kochfeld_abzug'];
+export const m = (mm: number) => `${(mm / 1000).toFixed(2)} m`;
+export const labelOf = (it: Item) => it.label || CATALOG[it.type].label;
+
+/** A list of findings and the function that adds one with a stable id. */
+export function collector(): { out: Finding[]; push: Push } {
+  const out: Finding[] = [];
+  const push: Push = (f) => out.push({ ...f, id: `${f.rule}:${f.items.join(',')}:${out.length}` });
+  return { out, push };
+}
+
+/** Two elements touch, within 3 cm. */
+export function touching(a: Item, b: Item): boolean {
+  const ca = corners(a);
+  const cb = corners(b);
+  return Math.min(...ca.flatMap((x) => cb.map((y) => dist(x, y)))) < 30;
+}
+
+export const HOBS: ItemType[] = ['kochfeld', 'backofen', 'kochfeld_unsichtbar', 'kochfeld_abzug'];
 
 export function triangle(p: Project): Triangle | null {
   const pick = (types: ItemType[]) => p.items.find((it) => types.includes(it.type));
@@ -56,11 +77,17 @@ export function triangle(p: Project): Triangle | null {
   return { sink: a, hob: b, fridge: c, legs, sum: legs[0] + legs[1] + legs[2] };
 }
 
+/** Kitchen and core rules together, as before the packages. */
 export function check(p: Project): Finding[] {
-  const out: Finding[] = [];
+  const { out, push } = collector();
+  coreRules(p, push);
+  kitchenRules(p, push);
+  return out;
+}
+
+export function coreRules(p: Project, push: Push): void {
   const { room, items, settings: s } = p;
-  const push = (f: Omit<Finding, 'id'>) => out.push({ ...f, id: `${f.rule}:${f.items.join(',')}:${out.length}` });
-  const label = (it: Item) => it.label || CATALOG[it.type].label;
+  const label = labelOf;
 
   // 1. Inside the room.
   for (const it of items) {
@@ -99,14 +126,18 @@ export function check(p: Project): Finding[] {
         if (at.s + it.w <= op.offset + 1 || at.s >= op.offset + op.width - 1) continue;
         if (z1 > op.sill + 5 && z0 < op.sill + op.height) {
           const band = bandOf(it);
+          const wet = it.type === 'dusche' || it.type === 'dusche_walkin' || it.type === 'badewanne';
           push({
-            severity: band === 'unter' ? 'warn' : 'bad',
+            severity: band === 'unter' || wet ? 'warn' : 'bad',
             rule: 'Fenster',
-            text: band === 'unter' ? `${label(it)}: Abdeckung auf ${s.worktopHeight / 10} cm liegt über der Brüstung (${op.sill / 10} cm).` : `${label(it)} steht vor dem Fenster.`,
+            text: band === 'unter'
+              ? `${label(it)}: Abdeckung auf ${s.worktopHeight / 10} cm liegt über der Brüstung (${op.sill / 10} cm).`
+              : wet
+                ? `${label(it)} am Fenster: es braucht ein Fenster, das Spritzwasser verträgt, und einen Sichtschutz.`
+                : `${label(it)} steht vor dem Fenster.`,
             items: [it.id],
           });
         }
-        if (HOBS.includes(it.type)) push({ severity: 'warn', rule: 'Fenster', text: 'Kochfeld unter dem Fenster: Vorhänge und Fensterflügel sind im Weg, der Dampf zieht schlecht ab.', items: [it.id] });
       } else {
         // The door leaf's sweep, or a strip in front of the door.
         const n = w.n;
@@ -115,6 +146,61 @@ export function check(p: Project): Finding[] {
       }
     }
   }
+
+  // 8. Moving area in front of the runs.
+  const need = s.barrierFree ? Math.max(s.clearance, 1400) : s.clearance;
+  const seen = new Set<string>();
+  for (const it of items) {
+    const band = bandOf(it);
+    if (band === 'ober' || it.type === 'passleiste' || it.d < 120) continue;
+    if (band !== 'frei' && wallIndexOf(room, it) < 0) continue;
+    const n = left(dirOf(it.rot));
+    // The open part of a corner cabinet; the rest lies under the other run.
+    const from = it.type === 'eckschrank'
+      ? add(add({ x: it.x, y: it.y }, mul(dirOf(it.rot), it.fronts === 1 ? 620 + (it.w - 620) / 2 : (it.w - 620) / 2)), mul(n, it.d))
+      : frontCenter(it);
+    let best = Infinity;
+    let hitId = '';
+    for (let i = 0; i < room.pts.length; i++) {
+      const w = wallOf(room, i);
+      const t = rayHit(from, n, w.a, w.b);
+      if (t !== null && t > 30 && t < best) {
+        best = t;
+        hitId = '';
+      }
+    }
+    for (const o of items) {
+      if (o.id === it.id || bandOf(o) === 'ober' || o.type === 'passleiste') continue;
+      const cs = corners(o);
+      for (let k = 0; k < 4; k++) {
+        const t = rayHit(from, n, cs[k], cs[(k + 1) % 4]);
+        if (t !== null && t > 30 && t < best) {
+          best = t;
+          hitId = o.id;
+        }
+      }
+    }
+    if (!Number.isFinite(best) || best >= need) continue;
+    const key = [it.id, hitId].sort().join('|');
+    if (hitId && seen.has(key)) continue;
+    seen.add(key);
+    const to = add(from, mul(n, best));
+    push({
+      severity: best < Math.min(900, need - 200) ? 'bad' : 'warn',
+      rule: 'Bewegungsfläche',
+      text: `Vor ${label(it)} nur ${m(best)} frei, ${s.barrierFree ? 'hindernisfrei (SIA 500) ' : ''}gefordert ${m(need)}.`,
+      items: hitId ? [it.id, hitId] : [it.id],
+      line: [from, to],
+    });
+  }
+
+}
+
+/** The kitchen: working triangle, worktop beside hob and sink, appliances that belong together, grid. */
+export function kitchenRules(p: Project, push: Push): void {
+  const { room, items, settings: s } = p;
+  const label = labelOf;
+  for (const it of items) if (HOBS.includes(it.type) && room.openings.some((op) => op.kind === 'fenster' && onWall(room, op.wall, it) && onWall(room, op.wall, it)!.s < op.offset + op.width - 1 && onWall(room, op.wall, it)!.s + it.w > op.offset + 1)) push({ severity: 'warn', rule: 'Fenster', text: 'Kochfeld unter dem Fenster: Vorhänge und Fensterflügel sind im Weg, der Dampf zieht schlecht ab.', items: [it.id] });
 
   // 4. The working triangle.
   const t = triangle(p);
@@ -206,75 +292,15 @@ export function check(p: Project): Finding[] {
     }
   }
 
-  // 8. Moving area in front of the runs.
-  const need = s.barrierFree ? Math.max(s.clearance, 1400) : s.clearance;
-  const seen = new Set<string>();
-  for (const it of items) {
-    const band = bandOf(it);
-    if (band === 'ober' || it.type === 'passleiste') continue;
-    if (band !== 'frei' && wallIndexOf(room, it) < 0) continue;
-    const n = left(dirOf(it.rot));
-    // The open part of a corner cabinet; the rest lies under the other run.
-    const from = it.type === 'eckschrank'
-      ? add(add({ x: it.x, y: it.y }, mul(dirOf(it.rot), it.fronts === 1 ? 620 + (it.w - 620) / 2 : (it.w - 620) / 2)), mul(n, it.d))
-      : frontCenter(it);
-    let best = Infinity;
-    let hitId = '';
-    for (let i = 0; i < room.pts.length; i++) {
-      const w = wallOf(room, i);
-      const t = rayHit(from, n, w.a, w.b);
-      if (t !== null && t > 30 && t < best) {
-        best = t;
-        hitId = '';
-      }
-    }
-    for (const o of items) {
-      if (o.id === it.id || bandOf(o) === 'ober' || o.type === 'passleiste') continue;
-      const cs = corners(o);
-      for (let k = 0; k < 4; k++) {
-        const t = rayHit(from, n, cs[k], cs[(k + 1) % 4]);
-        if (t !== null && t > 30 && t < best) {
-          best = t;
-          hitId = o.id;
-        }
-      }
-    }
-    if (!Number.isFinite(best) || best >= need) continue;
-    const key = [it.id, hitId].sort().join('|');
-    if (hitId && seen.has(key)) continue;
-    seen.add(key);
-    const to = add(from, mul(n, best));
-    push({
-      severity: best < 900 ? 'bad' : 'warn',
-      rule: 'Bewegungsfläche',
-      text: `Vor ${label(it)} nur ${m(best)} frei, ${s.barrierFree ? 'hindernisfrei (SIA 500) ' : ''}gefordert ${m(need)}.`,
-      items: hitId ? [it.id, hitId] : [it.id],
-      line: [from, to],
-    });
-  }
-
-  // 9. Sizes off the grid.
-  const mod = s.system === 'SMS' ? 550 : 600;
-  for (const it of items) {
-    const c = CATALOG[it.type];
-    if (c.band === 'frei' || it.type === 'passleiste' || c.custom) continue;
-    if (!c.widths[s.system].includes(it.w) && it.w % 50 !== 0) {
-      push({ severity: 'info', rule: 'Raster', text: `${label(it)} ${it.w / 10} cm breit: Sondermass, Raster ${s.system} ${mod / 10} cm.`, items: [it.id] });
-    }
-  }
-
+  gridRules(p, push);
   // 10. Appliances that need a particular worktop.
   for (const it of items) {
     const need = CATALOG[it.type].needsWorktop;
     if (need && s.worktop !== need) push({ severity: 'bad', rule: 'Abdeckung', text: `${label(it)} braucht eine Abdeckung aus Keramik (Sinterstein), jetzt: ${s.worktop}.`, items: [it.id] });
   }
 
-  // 11. Gaps in a run that only a joiner can close.
-  for (const g of gaps(p)) {
-    push({ severity: 'info', rule: 'Lücke', text: `Lücke von ${Math.round(g.w) / 10} cm an Wand ${g.wall + 1}: mit «Lücken schliessen» füllt ein Element nach Mass sie.`, items: g.next });
-  }
+  gapRules(p, push);
   void tops;
-  return out;
 }
 
 export function worst(findings: Finding[], id: string): Severity | null {
@@ -285,4 +311,86 @@ export function worst(findings: Finding[], id: string): Severity | null {
     if (f.severity === 'warn') w = 'warn';
   }
   return w;
+}
+
+/** Sizes off the SMS or EURO grid. */
+export function gridRules(p: Project, push: Push): void {
+  const { items, settings: s } = p;
+  const label = labelOf;
+  const mod = s.system === 'SMS' ? 550 : 600;
+  for (const it of items) {
+    const c = CATALOG[it.type];
+    if (c.band === 'frei' || c.band === 'wand' || it.type === 'passleiste' || c.custom || c.noGrid) continue;
+    if (!c.widths[s.system].includes(it.w) && it.w % 50 !== 0) {
+      push({ severity: 'info', rule: 'Raster', text: `${label(it)} ${it.w / 10} cm breit: Sondermass, Raster ${s.system} ${mod / 10} cm.`, items: [it.id] });
+    }
+  }
+
+}
+
+/** Gaps in a run that only a joiner can close. */
+export function gapRules(p: Project, push: Push): void {
+  for (const g of gaps(p)) {
+    push({ severity: 'info', rule: 'Lücke', text: `Lücke von ${Math.round(g.w) / 10} cm an Wand ${g.wall + 1}: mit «Lücken schliessen» füllt ein Element nach Mass sie.`, items: g.next });
+  }
+}
+
+/**
+ * What is free in front of an element: the distance from the middle of its
+ * front to the next wall or floor-standing element, and what it hits.
+ */
+export function freeAhead(p: Project, it: Item): { dist: number; hitId: string; from: Pt } {
+  const { room, items } = p;
+  const n = left(dirOf(it.rot));
+  const from = frontCenter(it);
+  let best = Infinity;
+  let hitId = '';
+  for (let i = 0; i < room.pts.length; i++) {
+    const w = wallOf(room, i);
+    const t = rayHit(from, n, w.a, w.b);
+    if (t !== null && t > 30 && t < best) {
+      best = t;
+      hitId = '';
+    }
+  }
+  for (const o of items) {
+    if (o.id === it.id || bandOf(o) === 'ober' || o.type === 'passleiste') continue;
+    const cs = corners(o);
+    for (let k = 0; k < 4; k++) {
+      const t = rayHit(from, n, cs[k], cs[(k + 1) % 4]);
+      if (t !== null && t > 30 && t < best) {
+        best = t;
+        hitId = o.id;
+      }
+    }
+  }
+  return { dist: best, hitId, from };
+}
+
+/** Free along the wall on both sides of a point of an element, at a depth t from its back: to the next wall or floor-standing element. */
+export function freeBeside(p: Project, it: Item, sLocal: number, t: number): { left: number; right: number } {
+  const { room, items } = p;
+  const u = dirOf(it.rot);
+  const n = left(u);
+  const from = add(add({ x: it.x, y: it.y }, mul(u, sLocal)), mul(n, t));
+  const ray = (dir: Pt) => {
+    let best = Infinity;
+    for (let i = 0; i < room.pts.length; i++) {
+      const w = wallOf(room, i);
+      const h = rayHit(from, dir, w.a, w.b);
+      if (h !== null && h > 1 && h < best) best = h;
+    }
+    for (const o of items) {
+      if (o.id === it.id || bandOf(o) === 'ober' || o.d < 120) continue;
+      const [z0] = zRange(o, p.settings);
+      if (z0 > 700) continue;
+      const cs = corners(o);
+      for (let k = 0; k < 4; k++) {
+        const h = rayHit(from, dir, cs[k], cs[(k + 1) % 4]);
+        if (h !== null && h > 1 && h < best) best = h;
+      }
+    }
+    return best;
+  };
+  return { left: ray(mul(u, -1)), right: ray(u) };
 }

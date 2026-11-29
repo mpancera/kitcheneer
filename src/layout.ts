@@ -9,8 +9,8 @@
  */
 
 import {
-  CATALOG, add, bandOf, cross, dirOf, dot, left, mul, newItem, segDist, sub, wallOf,
-  type Band, type Item, type ItemType, type Project, type Pt, type Room, type Settings,
+  CATALOG, add, bandOf, cross, dirOf, dot, left, mul, newItem, segDist, sub, wallOf, zRange,
+  type Band, type Cutout, type Item, type ItemType, type Project, type Pt, type Room, type Settings,
 } from './model.js';
 
 const SNAP = 80;
@@ -62,7 +62,8 @@ export function polyGap(a: readonly Pt[], b: readonly Pt[]): number {
   return g;
 }
 
-const sameBand = (a: Band, b: Band) => (a === 'hoch' || b === 'hoch' ? true : a === b);
+const rowOf = (b: Band): Band => (b === 'wand' ? 'unter' : b);
+const sameBand = (a: Band, b: Band) => (a === 'hoch' || b === 'hoch' ? true : rowOf(a) === rowOf(b));
 
 /**
  * Snaps an element whose centre the pointer holds at `c`: against the nearest
@@ -132,7 +133,7 @@ export interface Worktop {
   length: number;
   depth: number;
   items: Item[];
-  cutouts: Array<{ kind: 'spuele' | 'kochfeld'; s: number; w: number; item: Item }>;
+  cutouts: Array<{ kind: Cutout; s: number; w: number; item: Item }>;
 }
 
 /**
@@ -167,7 +168,10 @@ export function worktops(project: Project): Worktop[] {
       const depth = Math.max(...run.map((r) => r.d)) + settings.worktopOverhang;
       const cutouts = run
         .filter((r) => CATALOG[r.type].cutout)
-        .map((r) => ({ kind: CATALOG[r.type].cutout!, s: along(r) - s0, w: r.w, item: r }));
+        .flatMap((r) => {
+          const n = CATALOG[r.type].basins ?? 1;
+          return [...Array(n).keys()].map((k) => ({ kind: CATALOG[r.type].cutout!, s: along(r) - s0 + (r.w * k) / n, w: r.w / n, item: r }));
+        });
       out.push({ id: `wt-${first.id}`, p: { x: first.x, y: first.y }, rot: first.rot, length: lengthMm, depth, items: run, cutouts });
       run = [];
     };
@@ -230,7 +234,7 @@ export const FORMS: Array<{ key: Form; label: string; hint: string }> = [
   { key: 'insel', label: 'L + Insel', hint: 'Über Eck mit Kochinsel' },
 ];
 
-interface Span {
+export interface Span {
   s0: number;
   s1: number;
 }
@@ -245,7 +249,7 @@ export function doorZone(room: Room, op: Room['openings'][number]): Pt[] {
 }
 
 /** Free intervals on a wall for a band: the wall less door zones (also those of doors on other walls), and less windows where the band reaches them. */
-function freeSpans(room: Room, i: number, band: Band, s: Settings, from: number, to: number): Span[] {
+export function freeSpans(room: Room, i: number, band: Band, s: Settings, from: number, to: number): Span[] {
   let spans: Span[] = [{ s0: from, s1: to }];
   const wl = wallOf(room, i);
   const depth = band === 'ober' ? s.upperDepth : 600;
@@ -267,7 +271,7 @@ function freeSpans(room: Room, i: number, band: Band, s: Settings, from: number,
   return spans.filter((sp) => sp.s1 - sp.s0 >= 300);
 }
 
-function subtract(spans: Span[], a: number, b: number): Span[] {
+export function subtract(spans: Span[], a: number, b: number): Span[] {
   return spans.flatMap((sp) => {
     if (b <= sp.s0 || a >= sp.s1) return [sp];
     const r: Span[] = [];
@@ -634,6 +638,105 @@ export function propose(project: Project, form: Form): { items: Item[]; notes: s
   return { items, notes };
 }
 
+/** An element against wall i with its back-left corner s along the wall. */
+export function onWallAt(project: Project, type: ItemType, wall: number, sAt: number, patch: Partial<Item> = {}): Item {
+  const wl = wallOf(project.room, wall);
+  const it = newItem(type, project.settings, patch);
+  const p = add(wl.a, mul(wl.u, sAt));
+  const rot = Math.round(((Math.atan2(wl.u.y, wl.u.x) * 180) / Math.PI) * 1000) / 1000;
+  return { ...it, x: Math.round(p.x), y: Math.round(p.y), rot };
+}
+
+export function cornersOfItem(it: Item): Pt[] {
+  return cornersOf(it);
+}
+
+export interface SeatRule {
+  type: ItemType;
+  w?: number;
+  /** Free beside the element on each side, to other floor-standing elements, mm. */
+  side?: number;
+  /** Free between the element and the end of its wall, mm. */
+  wallSide?: number;
+  /** Free in front, for using it, mm. */
+  front?: number;
+  /** Only these walls. */
+  walls?: number[];
+  /** Areas kept free, such as the space in front of what is already placed. */
+  avoid?: Pt[][];
+  /** Score of a position; the best wins. */
+  score?: (c: { wall: number; s: number; it: Item; length: number }) => number;
+}
+
+/**
+ * A place against a wall for one more element: inside the room, out of door
+ * swings, not in front of a window, with free space beside and in front of
+ * it. Returns null if there is none.
+ */
+export function seat(project: Project, items: Item[], rule: SeatRule): Item | null {
+  const { room, settings } = project;
+  const side = rule.side ?? 0;
+  const wallSide = rule.wallSide ?? 0;
+  const front = rule.front ?? 0;
+  const doors = room.openings.filter((o) => o.kind === 'tuer').map((o) => doorZone(room, o));
+  let best: { it: Item; score: number } | null = null;
+  for (let i = 0; i < room.pts.length; i++) {
+    if (room.open?.includes(i) || (rule.walls && !rule.walls.includes(i))) continue;
+    const wl = wallOf(room, i);
+    const patch = rule.w ? { w: rule.w } : {};
+    const probe = onWallAt(project, rule.type, i, 0, patch);
+    const W = probe.w;
+    const D = probe.d;
+    const [z0, z1] = zRange(probe, settings);
+    const positions = new Set<number>();
+    for (let s = wallSide; s + W <= wl.length - wallSide + 0.5; s += 50) positions.add(s);
+    if (wl.length - wallSide - W >= wallSide) positions.add(Math.round(wl.length - wallSide - W));
+    for (const sAt of positions) {
+      const it = onWallAt(project, rule.type, i, sAt, patch);
+      const body = cornersOf(it);
+      const mid = add(body[0], mul(sub(body[2], body[0]), 0.5));
+      if (body.some((q) => !inPoly(add(q, mul(sub(mid, q), 0.01)), room.pts))) continue;
+      const base = { x: it.x, y: it.y };
+      const box = (a: number, b: number, t0: number, t1: number) => [
+        add(add(base, mul(wl.u, a)), mul(wl.n, t0)), add(add(base, mul(wl.u, b)), mul(wl.n, t0)),
+        add(add(base, mul(wl.u, b)), mul(wl.n, t1)), add(add(base, mul(wl.u, a)), mul(wl.n, t1)),
+      ];
+      const beside = box(-side, W + side, 5, Math.max(D - 5, 6));
+      const before = box(0, W, D + 5, D + front);
+      if (doors.some((z) => overlap(z, body))) continue;
+      if (rule.avoid?.some((z) => overlap(z, body))) continue;
+      if (front && before.some((q) => !inPoly(q, room.pts))) continue;
+      // Windows: nothing taller than the sill in front of one.
+      if (room.openings.some((o) => o.kind === 'fenster' && o.wall === i && o.offset < sAt + W && o.offset + o.width > sAt && z1 > o.sill && z0 < o.sill + o.height)) continue;
+      let clash = false;
+      for (const o of items) {
+        const [b0, b1] = zRange(o, settings);
+        const oc = cornersOf(o);
+        const onFloor = b0 < 1200 && o.d > 100;
+        if (!(z1 <= b0 + 1 || b1 <= z0 + 1) && overlap(body, oc)) clash = true;
+        else if (onFloor && side && overlap(beside, oc)) clash = true;
+        else if (onFloor && front && overlap(before, oc)) clash = true;
+        if (clash) break;
+      }
+      if (clash) continue;
+      const score = rule.score ? rule.score({ wall: i, s: sAt, it, length: wl.length }) : -sAt;
+      if (!best || score > best.score) best = { it, score };
+    }
+  }
+  return best?.it ?? null;
+}
+
+/** The floor in front of an element, `depth` deep. */
+export function frontZone(it: Item, depth: number): Pt[] {
+  const c = cornersOf(it);
+  const n = left(dirOf(it.rot));
+  return [c[3], c[2], add(c[2], mul(n, depth)), add(c[3], mul(n, depth))];
+}
+
+function overlap(a: Pt[], b: Pt[]): boolean {
+  return overlapArea(a, b);
+}
+
 // --- Gaps ------------------------------------------------------------------------------
 
 export interface Gap {
@@ -729,13 +832,7 @@ export function freeSpot(project: Project, it: Item, near: Pt | null): Item {
       return polyGap(cs, cornersOf(o)) < 1 && overlapArea(cs, cornersOf(o));
     });
   };
-  const zr = (c: Item): [number, number] => {
-    const cat = CATALOG[c.type];
-    if (cat.band === 'unter') return [0, settings.worktopHeight];
-    if (cat.band === 'hoch') return [0, settings.tallHeight];
-    const z = c.z ?? cat.z ?? (cat.band === 'ober' ? settings.upperBottom : 0);
-    return [z, z + (c.h ?? cat.height ?? (cat.band === 'ober' ? settings.upperHeight : settings.worktopHeight))];
-  };
+  const zr = (c: Item): [number, number] => zRange(c, settings);
   if (band === 'frei') {
     let best: Item | null = null;
     let bd = Infinity;

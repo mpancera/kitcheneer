@@ -3,23 +3,25 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The kitchen as IFC4. This file is the model: the 3D view is this text read
+ * The rooms as IFC4: kitchen, utility room, bathroom, one or many. This file is the model: the 3D view is this text read
  * back by ifc-lite, so what is seen is what is handed over.
  *
  * Every element is built from extruded boxes and cylinders, the sink bowl and
  * the worktop cut-outs as boolean differences, every solid with its surface
  * colour. Cabinets are IfcFurniture, appliances IfcElectricAppliance with
- * their predefined type, the sink IfcSanitaryTerminal, the worktop
- * IfcSystemFurnitureElement (WORKSURFACE). GlobalIds come from the element ids,
+ * their predefined type, sinks, basins, toilets, showers and baths
+ * IfcSanitaryTerminal, the towel radiator IfcSpaceHeater, the pre-wall an
+ * IfcBuildingElementProxy, the worktop IfcSystemFurnitureElement (WORKSURFACE). GlobalIds come from the element ids,
  * so the same plan gives the same file.
  */
 
 import {
-  CATALOG, FRONTS, PRICE_LEVEL, WORKTOPS, bandOf, carcassTop, dirOf, wallOf, zRange,
+  CATALOG, FRONTS, PRICE_LEVEL, WORKTOPS, bandOf, carcassRange, carcassTop, dirOf, hasPlinth, wallOf, zRange,
   type Item, type Project,
 } from './model.js';
 import { worktops } from './layout.js';
 import { priceOf } from './bom.js';
+import { pkgOf } from './packages/index.js';
 
 export function stepString(s: string): string {
   let out = '';
@@ -92,7 +94,7 @@ class StepWriter {
       'ISO-10303-21;',
       'HEADER;',
       "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
-      `FILE_NAME(${stepString(header.name)},${stepString(header.timestamp)},(''),(''),'ADMP Kuechenplaner','ADMP Kuechenplaner','');`,
+      `FILE_NAME(${stepString(header.name)},${stepString(header.timestamp)},(''),(''),'ADMP Interiors','ADMP Interiors','');`,
       "FILE_SCHEMA(('IFC4'));",
       'ENDSEC;',
       'DATA;',
@@ -128,14 +130,32 @@ const COLOR = {
   frame: '#e9e8e3',
   handle: '#8d9091',
   zone: '#5a5c58',
+  ceramic: '#f5f5f2',
+  tile: '#e6e4de',
+  chrome: '#c8ccce',
+  appliance: '#f0f0ed',
 };
 
-export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: string } = {}): IfcResult {
-  const { room, items, settings: s } = project;
+/** Where each room's origin lies: its place from the IFC, else side by side after the others. */
+export function roomOffsets(list: Project[]): Array<{ x: number; y: number; z: number }> {
+  let maxX = 0;
+  for (const p of list) if (p.room.at) maxX = Math.max(maxX, p.room.at.x + Math.max(...p.room.pts.map((q) => q.x)));
+  let next = list.some((p) => p.room.at) ? maxX + 2000 : 0;
+  return list.map((p) => {
+    if (p.room.at) return p.room.at;
+    const at = { x: next, y: 0, z: 0 };
+    next += Math.max(...p.room.pts.map((q) => q.x)) - Math.min(...p.room.pts.map((q) => q.x)) + 1500;
+    return at;
+  });
+}
+
+export function buildIfc(input: Project | Project[], opts: { walls?: boolean; timestamp?: string; name?: string } = {}): IfcResult {
+  const list = Array.isArray(input) ? input : [input];
+  const title = opts.name ?? (list.length === 1 ? list[0].name : 'Wohnung');
   const w = new StepWriter();
   const products: IfcResult['products'] = new Map();
   const counts: Record<string, number> = {};
-  const key = project.name || 'kueche';
+  const key = title || 'interiors';
   const gid = (...parts: string[]) => globalId([key, ...parts].join('/'));
   const str = stepString;
   const num = (mm: number) => stepReal(mm / 1000);
@@ -144,7 +164,7 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
   const person = w.add('IFCPERSON', `$,$,${str('ADMP')},$,$,$,$,$`);
   const org = w.add('IFCORGANIZATION', `$,${str('ADMP Architektur & Digitale Methoden Pancera')},$,$,$`);
   const po = w.add('IFCPERSONANDORGANIZATION', `${person},${org},$`);
-  const app = w.add('IFCAPPLICATION', `${org},'0.1',${str('ADMP Küchenplaner')},'kuechenplaner'`);
+  const app = w.add('IFCAPPLICATION', `${org},'0.1',${str('ADMP Interiors')},'admp-interiors'`);
   const history = w.add('IFCOWNERHISTORY', `${po},${app},$,.ADDED.,$,$,$,0`);
   const origin = w.add('IFCCARTESIANPOINT', '(0.,0.,0.)');
   const zUp = w.add('IFCDIRECTION', '(0.,0.,1.)');
@@ -161,7 +181,7 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
       w.add('IFCSIUNIT', '*,.PLANEANGLEUNIT.,$,.RADIAN.'),
     ].join(',')})`,
   );
-  const projectRef = w.add('IFCPROJECT', `${str(gid('project'))},${history},${str(project.name || 'Küche')},${str('Küchenplanung')},$,$,$,(${ctx}),${units}`);
+  const projectRef = w.add('IFCPROJECT', `${str(gid('project'))},${history},${str(title || 'Interiors')},${str('Innenausbau: ' + [...new Set(list.map((p) => pkgOf(p).label))].join(', '))},$,$,$,(${ctx}),${units}`);
 
   const point3 = (x: number, y: number, z: number) => w.add('IFCCARTESIANPOINT', `(${num(x)},${num(y)},${num(z)})`);
   const point2 = (x: number, y: number) => w.add('IFCCARTESIANPOINT', `(${num(x)},${num(y)})`);
@@ -217,15 +237,12 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
   const shape = (solids: string[], kind = 'SweptSolid') =>
     w.add('IFCPRODUCTDEFINITIONSHAPE', `$,$,(${w.add('IFCSHAPEREPRESENTATION', `${body},'Body',${str(kind)},(${solids.join(',')})`)})`);
 
-  const inSpace: string[] = [];
   const inStorey: string[] = [];
+  const spaces: string[] = [];
   const reg = (ref: string, role: Role, id: string, cls: string, name: string) => {
     products.set(Number(ref.slice(1)), { role, id, cls, name });
     counts[cls] = (counts[cls] ?? 0) + 1;
   };
-
-  // --- Room: space, floor, walls with openings ----------------------------------------
-  const roomPts = room.pts;
   const poly = (pts: Array<{ x: number; y: number }>) => {
     const refs = pts.map((p) => point2(p.x, p.y));
     refs.push(refs[0]);
@@ -233,22 +250,58 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
   };
   const extrudePoly = (pts: Array<{ x: number; y: number }>, z: number, h: number) =>
     w.add('IFCEXTRUDEDAREASOLID', `${poly(pts)},${w.add('IFCAXIS2PLACEMENT3D', `${point3(0, 0, z)},$,$`)},${zUp},${num(h)}`);
+  /** A cylinder lying along y (a round door in a front), from y0 to y1, centre (x, z). */
+  const cylY = (x: number, z: number, r: number, y0: number, y1: number) => {
+    const yAxis = w.add('IFCDIRECTION', '(0.,1.,0.)');
+    const profile = w.add('IFCCIRCLEPROFILEDEF', `.AREA.,$,${w.add('IFCAXIS2PLACEMENT2D', `${point2(x, -z)},$`)},${num(r)}`);
+    return w.add('IFCEXTRUDEDAREASOLID', `${profile},${w.add('IFCAXIS2PLACEMENT3D', `${point3(0, y0, 0)},${yAxis},${xDir}`)},${zUp},${num(y1 - y0)}`);
+  };
+  const classification = w.add('IFCCLASSIFICATION', `'CRB',$,$,'BKP',$,$,$`);
+  const bkpRefs = new Map<string, string>();
+  const bkpRef = (code: string, text: string) => {
+    let r = bkpRefs.get(code);
+    if (!r) {
+      r = w.add('IFCCLASSIFICATIONREFERENCE', `$,${str(code)},${str(text)},${classification},$,$`);
+      bkpRefs.set(code, r);
+    }
+    return r;
+  };
+  const offsets = roomOffsets(list);
 
-  const spacePl = place(stPl, 0, 0, 0);
+  for (const [ri, project] of list.entries()) {
+  const { room, items, settings: s } = project;
+  const pk = pkgOf(project);
+  const rk = project.id ?? `room${ri}`;
+  const many = list.length > 1;
+  const gidR = (...parts: string[]) => (many ? gid(rk, ...parts) : gid(...parts));
+  const inSpace: string[] = [];
+  const byBkp = new Map<string, { text: string; refs: string[] }>();
+  const classify = (ref: string, b: [string, string] | null) => {
+    if (!b) return;
+    const g = byBkp.get(b[0]) ?? { text: b[1], refs: [] };
+    g.refs.push(ref);
+    byBkp.set(b[0], g);
+  };
+
+  // --- Room: space, floor, walls with openings ----------------------------------------
+  const roomPts = room.pts;
+  const off = offsets[ri];
+  const roomPl = place(stPl, off.x, off.y, off.z);
+  const spacePl = place(roomPl, 0, 0, 0);
   const space = w.add(
     'IFCSPACE',
-    `${str(gid('space'))},${history},${str(room.name || 'Küche')},$,$,${spacePl},${shape([styled(extrudePoly(roomPts, 0, room.height), '#9fb3c8', 0.85)])},${str(room.name || 'Küche')},.ELEMENT.,.SPACE.,$`,
+    `${str(gidR('space'))},${history},${str(room.name || pk.roomName)},${str(pk.label)},$,${spacePl},${shape([styled(extrudePoly(roomPts, 0, room.height), '#9fb3c8', 0.85)])},${str(project.name || room.name || pk.roomName)},.ELEMENT.,.SPACE.,$`,
   );
-  reg(space, 'space', 'space', 'IFCSPACE', room.name);
-  w.add('IFCRELAGGREGATES', `${str(gid('rel', 'space'))},${history},$,$,${storey},(${space})`);
+  reg(space, 'space', many ? `${rk}:space` : 'space', 'IFCSPACE', room.name);
+  spaces.push(space);
 
   if (opts.walls !== false) {
     const t = room.wallThickness;
     // Floor slab under the room and the walls.
     const grow = offsetPolygon(roomPts, t);
-    const slabPl = place(stPl, 0, 0, 0);
-    const slab = w.add('IFCSLAB', `${str(gid('slab'))},${history},'Boden',$,$,${slabPl},${shape([styled(extrudePoly(grow, -200, 200), COLOR.floor)])},$,.FLOOR.`);
-    reg(slab, 'slab', 'slab', 'IFCSLAB', 'Boden');
+    const slabPl = place(roomPl, 0, 0, 0);
+    const slab = w.add('IFCSLAB', `${str(gidR('slab'))},${history},'Boden',$,$,${slabPl},${shape([styled(extrudePoly(grow, -200, 200), COLOR.floor)])},$,.FLOOR.`);
+    reg(slab, 'slab', many ? `${rk}:slab` : 'slab', 'IFCSLAB', 'Boden');
     inStorey.push(slab);
 
     for (let i = 0; i < roomPts.length; i++) {
@@ -256,18 +309,18 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
       const wl = wallOf(room, i);
       const rot = (Math.atan2(wl.u.y, wl.u.x) * 180) / Math.PI;
       // Wall frame: x along the wall from A, y outwards (negative n), so y from -t to 0 is the wall.
-      const wallPl = place(stPl, wl.a.x, wl.a.y, 0, rot);
+      const wallPl = place(roomPl, wl.a.x, wl.a.y, 0, rot);
       const solid = styled(box(-t, -t, 0, wl.length + t, 0, room.height), COLOR.wall);
-      const wall = w.add('IFCWALL', `${str(gid('wall', String(i)))},${history},${str(`Wand ${i + 1}`)},$,$,${wallPl},${shape([solid])},$,.STANDARD.`);
-      reg(wall, 'wall', `wall:${i}`, 'IFCWALL', `Wand ${i + 1}`);
+      const wall = w.add('IFCWALL', `${str(gidR('wall', String(i)))},${history},${str(`Wand ${i + 1}`)},$,$,${wallPl},${shape([solid])},$,.STANDARD.`);
+      reg(wall, 'wall', many ? `${rk}:wall:${i}` : `wall:${i}`, 'IFCWALL', `Wand ${i + 1}`);
       inStorey.push(wall);
       for (const op of room.openings.filter((o) => o.wall === i)) {
         const opPl = w.add('IFCLOCALPLACEMENT', `${wallPl},${w.add('IFCAXIS2PLACEMENT3D', `${origin},$,$`)}`);
         const opening = w.add(
           'IFCOPENINGELEMENT',
-          `${str(gid('opening', op.id))},${history},'Öffnung',$,$,${opPl},${shape([box(op.offset, -t - 50, op.sill, op.offset + op.width, 50, op.sill + op.height)])},$,.OPENING.`,
+          `${str(gidR('opening', op.id))},${history},'Öffnung',$,$,${opPl},${shape([box(op.offset, -t - 50, op.sill, op.offset + op.width, 50, op.sill + op.height)])},$,.OPENING.`,
         );
-        w.add('IFCRELVOIDSELEMENT', `${str(gid('void', op.id))},${history},$,$,${wall},${opening}`);
+        w.add('IFCRELVOIDSELEMENT', `${str(gidR('void', op.id))},${history},$,$,${wall},${opening}`);
         const fillPl = w.add('IFCLOCALPLACEMENT', `${wallPl},${w.add('IFCAXIS2PLACEMENT3D', `${origin},$,$`)}`);
         const x0 = op.offset;
         const x1 = op.offset + op.width;
@@ -286,8 +339,8 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
             styled(box(x0 - 20, yc, z0 - 25, x1 + 20, 30, z0), COLOR.frame),
           ];
           if (op.width > 1000) parts.push(styled(box((x0 + x1) / 2 - 30, yc - 35, z0, (x0 + x1) / 2 + 30, yc + 35, z1), COLOR.frame));
-          const win = w.add('IFCWINDOW', `${str(gid('window', op.id))},${history},'Fenster',$,$,${fillPl},${shape(parts)},$,${num(op.height)},${num(op.width)},.WINDOW.,.SINGLE_PANEL.,$`);
-          w.add('IFCRELFILLSELEMENT', `${str(gid('fill', op.id))},${history},$,$,${opening},${win}`);
+          const win = w.add('IFCWINDOW', `${str(gidR('window', op.id))},${history},'Fenster',$,$,${fillPl},${shape(parts)},$,${num(op.height)},${num(op.width)},.WINDOW.,.SINGLE_PANEL.,$`);
+          w.add('IFCRELFILLSELEMENT', `${str(gidR('fill', op.id))},${history},$,$,${opening},${win}`);
           reg(win, 'window', op.id, 'IFCWINDOW', 'Fenster');
           inStorey.push(win);
         } else {
@@ -297,8 +350,8 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
             styled(box(x1 - fr, -t, 0, x1, 0, z1), COLOR.frame),
             styled(box(x0 + fr, -45, 0, x1 - fr, -5, z1 - fr), '#d8d6cf'),
           ];
-          const door = w.add('IFCDOOR', `${str(gid('door', op.id))},${history},'Türe',$,$,${fillPl},${shape(parts)},$,${num(op.height)},${num(op.width)},.DOOR.,.SINGLE_SWING_LEFT.,$`);
-          w.add('IFCRELFILLSELEMENT', `${str(gid('fill', op.id))},${history},$,$,${opening},${door}`);
+          const door = w.add('IFCDOOR', `${str(gidR('door', op.id))},${history},'Türe',$,$,${fillPl},${shape(parts)},$,${num(op.height)},${num(op.width)},.DOOR.,.SINGLE_SWING_LEFT.,$`);
+          w.add('IFCRELFILLSELEMENT', `${str(gidR('fill', op.id))},${history},$,$,${opening},${door}`);
           reg(door, 'door', op.id, 'IFCDOOR', 'Türe');
           inStorey.push(door);
         }
@@ -306,7 +359,7 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
     }
   }
 
-  // --- Kitchen elements ---------------------------------------------------------------
+  // --- Elements ------------------------------------------------------------------------
   const front = FRONTS.find((f) => f.key === s.front) ?? FRONTS[0];
   const top = WORKTOPS.find((f) => f.key === s.worktop) ?? WORKTOPS[0];
   const ct = carcassTop(s);
@@ -322,13 +375,14 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
       ['Tiefe', `IFCLENGTHMEASURE(${num(it.d)})`],
       ['Hoehe', `IFCLENGTHMEASURE(${num(z1 - z0)})`],
       ['Unterkante', `IFCLENGTHMEASURE(${num(z0)})`],
-      ['Masssystem', `IFCLABEL(${str(s.system === 'SMS' ? 'SMS (Schweizer Masssystem, 55 cm)' : 'EURO (60 cm)')})`],
+      ['Raumpaket', `IFCLABEL(${str(pk.label)})`],
+      ...(c.noGrid ? [] : ([['Masssystem', `IFCLABEL(${str(s.system === 'SMS' ? 'SMS (Schweizer Masssystem, 55 cm)' : 'EURO (60 cm)')})`]] as Array<[string, string]>)),
       ['Front', `IFCLABEL(${str(front.label)})`],
       ['Richtpreis_CHF', `IFCREAL(${real(Math.round(priceOf(it, s)))})`],
       ['Preisniveau', `IFCLABEL(${str(s.priceLevel)})`],
     ];
     const refs = props.map(([n, v]) => w.add('IFCPROPERTYSINGLEVALUE', `${str(n)},$,${v},$`));
-    const pset = w.add('IFCPROPERTYSET', `${str(gid('pset', it.id))},${history},'ADMP_Kueche',$,(${refs.join(',')})`);
+    const pset = w.add('IFCPROPERTYSET', `${str(gid('pset', it.id))},${history},${str(pk.pset)},$,(${refs.join(',')})`);
     w.add('IFCRELDEFINESBYPROPERTIES', `${str(gid('relpset', it.id))},${history},$,$,(${product}),${pset}`);
   };
 
@@ -367,7 +421,49 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
     const ph = s.plinthHeight;
     if (band === 'unter' || band === 'hoch') {
       const top1 = band === 'unter' ? ct : z1;
-      if (it.type === 'passleiste') {
+      const [cb, ctop] = carcassRange(it, s);
+      if (it.type === 'waschmaschine' || it.type === 'tumbler') {
+        // Appliance under the worktop: white body, round door, panel on top.
+        const hgt = Math.min(850, ct - 5);
+        solids.push(styled(box(0, 0, 0, W, D - 4, hgt), COLOR.appliance));
+        solids.push(styled(box(gap, D - 4, hgt - 110, W - gap, D, hgt - gap), it.type === 'tumbler' ? '#e4e6e3' : COLOR.appliance));
+        solids.push(styled(box(W - 200, D, hgt - 80, W - 60, D + 6, hgt - 30), COLOR.black));
+        const zc = (hgt - 110) / 2 + 40;
+        solids.push(styled(diff(cylY(W / 2, zc, 200, D - 2, D + 28), cylY(W / 2, zc, 160, D - 10, D + 40)), COLOR.chrome));
+        solids.push(styled(cylY(W / 2, zc, 160, D - 2, D + 12), it.type === 'tumbler' ? '#3c4044' : COLOR.glass, 0.25));
+        solids.push(styled(box(gap, D - 4, 0, W - gap, D, 40), '#d8d9d5'));
+      } else if (c.hung) {
+        // Wall-hung vanity: carcass under the top, drawers, floor free.
+        solids.push(styled(box(0, 0, cb, W, D - ft - 1, ctop), COLOR.carcass));
+        if (it.type === 'bad_unter') fronts(solids, 0, W, cb, ctop, D, W >= 800 ? [1, 1] : [1], 'none');
+        else {
+          const n = c.basins ?? 1;
+          for (let k = 0; k < n; k++) fronts(solids, (W * k) / n, (W * (k + 1)) / n, cb, ctop, D, [1, 1], 'none');
+        }
+        // Grip edge.
+        solids.push(styled(box(gap, D - ft - 8, ctop - 30, W - gap, D - ft, ctop), COLOR.black));
+      } else if (it.type === 'waschturm') {
+        // Washer raised on a pull-out, dryer above, doors folded aside.
+        const plat = 380;
+        const m1 = plat + 850;
+        const m2 = Math.min(z1 - 60, m1 + 850);
+        solids.push(styled(box(0, 0, 0, W, D - s.plinthSetback, ph), COLOR.plinth));
+        solids.push(styled(diff(box(0, 0, ph, W, D - 1, z1), box(19, 19, plat, W - 19, D + 10, m2)), COLOR.carcass));
+        fronts(solids, 0, W, ph, plat, D, [1], 'top');
+        for (const [zb, zt, col] of [[plat, m1, COLOR.appliance], [m1, m2, '#e4e6e3']] as Array<[number, number, string]>) {
+          solids.push(styled(box(30, 40, zb + 5, W - 30, D - 30, zt - 5), col));
+          const zc = zb + (zt - zb) / 2 - 40;
+          solids.push(styled(diff(cylY(W / 2, zc, 195, D - 32, D - 6), cylY(W / 2, zc, 155, D - 40, D)), COLOR.chrome));
+          solids.push(styled(box(W - 200, D - 30, zt - 80, W - 70, D - 26, zt - 35), COLOR.black));
+        }
+        fronts(solids, 0, W, m2, z1, D, [1], 'bottom');
+        // The doors, pushed into the sides.
+        solids.push(styled(box(20, D - 60, plat + 10, 40, D - 5, m2 - 10), front.color));
+        solids.push(styled(box(W - 40, D - 60, plat + 10, W - 20, D - 5, m2 - 10), front.color));
+      } else if (it.type === 'bad_hoch') {
+        solids.push(styled(box(0, 0, z0, W, D - ft - 1, z1), COLOR.carcass));
+        fronts(solids, 0, W, z0, z1, D, [1], 'vertical');
+      } else if (it.type === 'passleiste') {
         solids.push(styled(box(0, D - 40, ph, W, D - ft, top1), front.color));
         solids.push(styled(box(0, D - 40, 0, W, D - s.plinthSetback, ph), COLOR.plinth));
       } else if (it.type === 'eckvorrat') {
@@ -443,7 +539,19 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
           }
           case 'unterschrank':
           case 'spuele':
+          case 'ausguss':
             doorsAcross(solids, 0, W, ph, top1, y, 'top');
+            break;
+          case 'waeschesammler':
+            fronts(solids, 0, W, ph, top1, y, [1], 'top');
+            for (let k = 0; k < 3; k++) solids.push(styled(box(40 + ((W - 80) * k) / 3 + 10, 60, ph + 40, 40 + ((W - 80) * (k + 1)) / 3 - 10, D - 80, top1 - 120), '#d9d2c3'));
+            break;
+          case 'buegelstation':
+            fronts(solids, 0, W, ph, z1, y, [1], 'vertical');
+            solids.push(styled(box(60, 40, 400, 90, D - 60, 1700), '#8d9091'));
+            break;
+          case 'putzschrank':
+            fronts(solids, 0, W, ph, z1, y, [1], 'vertical');
             break;
           case 'schubladen':
           case 'kochfeld':
@@ -488,15 +596,29 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
           }
         }
       }
-      if (band === 'hoch' && s.toCeiling && z1 < room.height - 30) solids.push(styled(box(0, 0, z1, W, D, room.height), front.color));
-      if (it.type === 'spuele') {
+      if (band === 'hoch' && hasPlinth(it) && s.toCeiling && z1 < room.height - 30) solids.push(styled(box(0, 0, z1, W, D, room.height), front.color));
+      if (c.cutout === 'becken') {
+        // Basins in the vanity top, a tap behind each.
+        const n = c.basins ?? 1;
+        for (let k = 0; k < n; k++) {
+          const cx = (W * (k + 0.5)) / n;
+          const bw = Math.min(W / n - 160, 560);
+          const outer = box(cx - bw / 2, 60, s.worktopHeight - 160, cx + bw / 2, 420, s.worktopHeight + 1);
+          const inner = box(cx - bw / 2 + 14, 74, s.worktopHeight - 146, cx + bw / 2 - 14, 406, s.worktopHeight + 20);
+          solids.push(styled(diff(outer, inner), COLOR.ceramic));
+          solids.push(styled(cylinder(cx, 30, s.worktopHeight, 18, 220), COLOR.chrome));
+          solids.push(styled(box(cx - 12, 30, s.worktopHeight + 195, cx + 12, 150, s.worktopHeight + 220), COLOR.chrome));
+        }
+      }
+      if (it.type === 'spuele' || it.type === 'ausguss') {
         // The bowl: a box less its inside, hung into the worktop cut-out; the tap behind it.
         const bw = W - 140;
         const bd = 400;
         const x0 = (W - bw) / 2;
         const y0 = 70;
-        const outer = box(x0, y0, s.worktopHeight - 200, x0 + bw, y0 + bd, s.worktopHeight + 1);
-        const inner = box(x0 + 12, y0 + 12, s.worktopHeight - 188, x0 + bw - 12, y0 + bd - 12, s.worktopHeight + 20);
+        const deep = it.type === 'ausguss' ? 320 : 200;
+        const outer = box(x0, y0, s.worktopHeight - deep, x0 + bw, y0 + bd, s.worktopHeight + 1);
+        const inner = box(x0 + 12, y0 + 12, s.worktopHeight - deep + 12, x0 + bw - 12, y0 + bd - 12, s.worktopHeight + 20);
         solids.push(styled(diff(outer, inner), COLOR.steel));
         const tx = W / 2;
         solids.push(styled(cylinder(tx, 40, s.worktopHeight, 22, 300), COLOR.steel));
@@ -548,6 +670,20 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
         doorsAcross(solids, 0, W, z0 + niche, z1, D, 'bottom');
       } else if (it.type === 'regal') {
         solids.push(styled(box(0, 0, z0, W, D, z1), front.key === 'eiche' ? front.color : '#d8c4a3'));
+      } else if (it.type === 'spiegelschrank') {
+        solids.push(styled(box(0, 0, z0, W, D - 12, z1), COLOR.carcass));
+        const n = W >= 800 ? (W >= 1400 ? 3 : 2) : 1;
+        for (let k = 0; k < n; k++) solids.push(styled(box((W * k) / n + gap / 2, D - 12, z0 + 30, (W * (k + 1)) / n - gap / 2, D, z1 - gap), '#c5d1d4', 0.1));
+        solids.push(styled(box(20, D - 30, z0, W - 20, D - 2, z0 + 28), '#fff6dc'));
+      } else if (it.type === 'trockenlift') {
+        // Two end bars under the ceiling, rods between.
+        solids.push(styled(box(0, 0, z1 - 40, 50, D, z1), COLOR.chrome));
+        solids.push(styled(box(W - 50, 0, z1 - 40, W, D, z1), COLOR.chrome));
+        for (let k = 0; k < 6; k++) {
+          const yy = 40 + ((D - 80) * k) / 5;
+          solids.push(styled(box(0, yy - 8, z0, W, yy + 8, z0 + 16), COLOR.chrome));
+        }
+        for (const xx of [25, W - 25]) solids.push(styled(cylinder(xx, D / 2, z1, 6, room.height - z1), COLOR.chrome));
       } else {
         solids.push(styled(box(0, 0, z0, W, D - ft - 1, z1), COLOR.carcass));
         if (it.type === 'dampfabzug') {
@@ -562,7 +698,7 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
         else if (it.front === 'blende') fronts(solids, 0, W, z0, z1, D, [1], 'none');
         else doorsAcross(solids, 0, W, z0, z1, D, 'bottom');
       }
-      if (s.toCeiling && it.type !== 'sonder_regal' && it.type !== 'regal' && z1 < room.height - 30) {
+      if (s.toCeiling && !['sonder_regal', 'regal', 'spiegelschrank', 'trockenlift'].includes(it.type) && z1 < room.height - 30) {
         solids.push(styled(box(0, 0, z1, W, D, room.height), front.color));
       }
     } else if (it.type === 'insel') {
@@ -583,6 +719,44 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
       solids.push(styled(box(20, 20, z1, W - 20, D - 20, z1 + 60), '#8c9a86'));
     } else if (it.type === 'blende') {
       solids.push(styled(box(0, 0, z0, W, D, z1), front.color));
+    } else if (it.type === 'wc') {
+      // Pre-wall element, flush plate, hung ceramic with seat.
+      const vw = 200;
+      solids.push(styled(box(0, 0, 0, W, vw, z1), COLOR.tile));
+      solids.push(styled(box(W / 2 - 120, vw, 980, W / 2 + 120, vw + 12, 1140), '#f8f8f6'));
+      solids.push(styled(box(W / 2 - 28, vw + 12, 1040, W / 2 + 28, vw + 16, 1080), COLOR.chrome));
+      const cx = W / 2;
+      const yb = vw + 530 - 180;
+      solids.push(styled(box(cx - 170, vw, 300, cx + 170, yb, 420), COLOR.ceramic));
+      solids.push(styled(cylinder(cx, yb, 300, 180, 120), COLOR.ceramic));
+      solids.push(styled(box(cx - 175, vw + 30, 420, cx + 175, yb, 440), '#fbfbfa'));
+      solids.push(styled(cylinder(cx, yb, 420, 185, 20), '#fbfbfa'));
+    } else if (it.type === 'dusche' || it.type === 'dusche_walkin') {
+      // Floor-level tray of tiles, a drain channel at the wall, glass, a rain shower.
+      solids.push(styled(box(0, 0, -1, W, D, 6), '#d3d6d3'));
+      solids.push(styled(box(80, 50, 0, W - 80, 120, 8), COLOR.chrome));
+      if (it.type === 'dusche') {
+        solids.push(styled(box(0, D - 10, 6, W * 0.45, D, z1), COLOR.pane, 0.75));
+        solids.push(styled(box(W * 0.45, D - 10, 6, W, D, z1), COLOR.pane, 0.75));
+        solids.push(styled(box(W * 0.45 - 6, D, 1000, W * 0.45 + 6, D + 30, 1300), COLOR.chrome));
+      } else solids.push(styled(box(0, D - 10, 6, W - 650, D, z1), COLOR.pane, 0.75));
+      const hx = it.type === 'dusche' ? W / 2 : (W - 650) / 2;
+      solids.push(styled(box(hx - 12, 0, 900, hx + 12, 30, 2150), COLOR.chrome));
+      solids.push(styled(box(hx - 12, 0, 2130, hx + 12, 330, 2150), COLOR.chrome));
+      solids.push(styled(cylinder(hx, 330, 2110, 130, 20), COLOR.chrome));
+      solids.push(styled(box(hx - 70, 30, 1050, hx + 70, 60, 1130), COLOR.chrome));
+    } else if (it.type === 'badewanne') {
+      solids.push(styled(diff(box(0, 0, 0, W, D, z1), box(70, 70, 160, W - 70, D - 70, z1 + 10)), COLOR.ceramic));
+      solids.push(styled(box(0, D - 20, 0, W, D, z1 - 30), COLOR.tile));
+      solids.push(styled(cylinder(W - 180, 40, z1, 20, 180), COLOR.chrome));
+      solids.push(styled(box(W - 192, 40, z1 + 150, W - 168, 200, z1 + 175), COLOR.chrome));
+    } else if (it.type === 'vorwand') {
+      const niche = box(W / 2 - 220, D - 90, 750, W / 2 + 220, D + 10, 1000);
+      solids.push(styled(diff(box(0, 0, 0, W, D, z1 - 20), niche), COLOR.tile));
+      solids.push(styled(box(0, 0, z1 - 20, W, D + 15, z1), top.color));
+    } else if (it.type === 'handtuchradiator') {
+      for (const xx of [25, W - 25]) solids.push(styled(cylinder(xx, D / 2, z0, 15, z1 - z0), '#ecedeb'));
+      for (let zz = z0 + 40; zz < z1 - 30; zz += 70) solids.push(styled(box(25, D / 2 - 12, zz, W - 25, D / 2 + 12, zz + 22), '#ecedeb'));
     } else if (it.type === 'tisch') {
       const th = 30;
       solids.push(styled(box(0, 0, z1 - th, W, D, z1), '#b98c5a'));
@@ -596,6 +770,7 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
     reg(ref, 'item', it.id, c.ifc.entity, name);
     psetFor(ref, it);
     inSpace.push(ref);
+    classify(ref, c.bkp ?? (pk.id === 'kueche' ? pk.bkp : c.ifc.entity === 'IFCSANITARYTERMINAL' ? ['251', 'Allgemeine Sanitärapparate'] : c.ifc.entity === 'IFCELECTRICAPPLIANCE' ? null : pk.bkp));
   }
 
   // --- Worktops -------------------------------------------------------------------------
@@ -603,8 +778,11 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
     const th = s.worktopThickness;
     let solid = box(0, 0, s.worktopHeight - th, t.length, t.depth, s.worktopHeight);
     for (const c of t.cutouts) {
+      const bw = Math.min(c.w - 160, 560);
       const cut =
-        c.kind === 'spuele'
+        c.kind === 'becken'
+          ? box(c.s + (c.w - bw) / 2 + 14, 74, s.worktopHeight - th - 10, c.s + (c.w + bw) / 2 - 14, 406, s.worktopHeight + 10)
+          : c.kind === 'spuele'
           ? box(c.s + 70, 70, s.worktopHeight - th - 10, c.s + c.w - 70, 470, s.worktopHeight + 10)
           : box(c.s + (c.w - Math.min(c.w - 30, 900)) / 2 + 20, 60, s.worktopHeight - th - 10, c.s + c.w - (c.w - Math.min(c.w - 30, 900)) / 2 - 20, 540, s.worktopHeight + 10);
       solid = diff(solid, cut);
@@ -613,7 +791,7 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
     // A splashback strip along the wall.
     const back = s.splashback
       ? styled(box(0, 0, s.worktopHeight, t.length, 10, s.upperBottom), '#dfe3e0', 0.15)
-      : styled(box(0, 0, s.worktopHeight, t.length, 12, s.worktopHeight + 80), top.color);
+      : styled(box(0, 0, s.worktopHeight, t.length, 12, s.worktopHeight + (pk.id === 'bad' ? 120 : 80)), top.color);
     const pl = place(spacePl, t.p.x, t.p.y, 0, t.rot);
     const ref = w.add(
       'IFCSYSTEMFURNITUREELEMENT',
@@ -627,22 +805,22 @@ export function buildIfc(project: Project, opts: { walls?: boolean; timestamp?: 
       w.add('IFCPROPERTYSINGLEVALUE', `'Staerke',$,IFCLENGTHMEASURE(${num(th)}),$`),
       w.add('IFCPROPERTYSINGLEVALUE', `'Ausschnitte',$,IFCINTEGER(${t.cutouts.length}),$`),
     ];
-    const pset = w.add('IFCPROPERTYSET', `${str(gid('pset', t.id))},${history},'ADMP_Kueche',$,(${props.join(',')})`);
+    const pset = w.add('IFCPROPERTYSET', `${str(gid('pset', t.id))},${history},${str(pk.pset)},$,(${props.join(',')})`);
     w.add('IFCRELDEFINESBYPROPERTIES', `${str(gid('relpset', t.id))},${history},$,$,(${ref}),${pset}`);
     inSpace.push(ref);
+    classify(ref, pk.bkp);
   }
 
-  if (inStorey.length) w.add('IFCRELCONTAINEDINSPATIALSTRUCTURE', `${str(gid('rel', 'storey'))},${history},$,$,(${inStorey.join(',')}),${storey}`);
-  if (inSpace.length) {
-    w.add('IFCRELCONTAINEDINSPATIALSTRUCTURE', `${str(gid('rel', 'space-items'))},${history},$,$,(${inSpace.join(',')}),${space}`);
-    // Classification: BKP 258 Kücheneinrichtungen.
-    const cls = w.add('IFCCLASSIFICATION', `'CRB',$,$,'BKP',$,$,$`);
-    const refCls = w.add('IFCCLASSIFICATIONREFERENCE', `$,'258',${str('Kücheneinrichtungen')},${cls},$,$`);
-    w.add('IFCRELASSOCIATESCLASSIFICATION', `${str(gid('rel', 'bkp'))},${history},$,$,(${inSpace.join(',')}),${refCls}`);
+  if (inSpace.length) w.add('IFCRELCONTAINEDINSPATIALSTRUCTURE', `${str(gidR('rel', 'space-items'))},${history},$,$,(${inSpace.join(',')}),${space}`);
+  // Classification after BKP: the room's furniture, sanitary objects 251, what the catalogue names.
+  for (const [code, g] of byBkp) w.add('IFCRELASSOCIATESCLASSIFICATION', `${str(gidR('rel', 'bkp', code))},${history},$,$,(${g.refs.join(',')}),${bkpRef(code, g.text)}`);
   }
+
+  w.add('IFCRELAGGREGATES', `${str(gid('rel', 'space'))},${history},$,$,${storey},(${spaces.join(',')})`);
+  if (inStorey.length) w.add('IFCRELCONTAINEDINSPATIALSTRUCTURE', `${str(gid('rel', 'storey'))},${history},$,$,(${inStorey.join(',')}),${storey}`);
   void PRICE_LEVEL;
   const timestamp = opts.timestamp ?? new Date().toISOString().replace(/\.\d+Z$/, '');
-  return { text: w.text({ name: `${project.name || 'kueche'}.ifc`, timestamp }), products, counts };
+  return { text: w.text({ name: `${title || 'interiors'}.ifc`, timestamp }), products, counts };
 }
 
 /** The polygon grown outwards by t (mitred), for the slab under the walls. */

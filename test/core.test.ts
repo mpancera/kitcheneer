@@ -25,7 +25,7 @@ describe('kitchen', () => {
     const p = base();
     p.items = propose(p, 'insel').items;
     const r = buildIfc(p, { timestamp: '2026-11-27T12:00:00' });
-    writeFileSync('/tmp/claude-0/k.ifc', r.text);
+    writeFileSync('/tmp/k.ifc', r.text);
     const g = new GeometryProcessor();
     await g.init();
     const t0 = performance.now();

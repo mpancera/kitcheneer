@@ -7,8 +7,9 @@
 import { useMemo, useState } from 'preact/hooks';
 import { CATALOG, FRONTS, WORKTOPS, type Project } from '../model.js';
 import { MOUNTING, VAT, bom, bomCsv, chf } from '../bom.js';
-import type { IfcResult } from '../ifc.js';
-import { download, fileSafe } from '../store.js';
+import { buildIfc, type IfcResult } from '../ifc.js';
+import { pkgOf } from '../packages/index.js';
+import { download, fileSafe, type Book } from '../store.js';
 
 export function BomSheet({ project, onSelect }: { project: Project; onSelect: (id: string) => void }) {
   const b = useMemo(() => bom(project), [project]);
@@ -67,7 +68,7 @@ export function BomSheet({ project, onSelect }: { project: Project; onSelect: (i
           </tbody>
         </table>
         <p class="hint" style={{ marginTop: 10 }}>
-          Richtpreise für eine Schweizer Küche, mit Breite, Front und Preisniveau skaliert. Sie ersetzen keine Offerte, zeigen aber, was eine Änderung kostet.
+          Richtpreise für den Schweizer Innenausbau, mit Breite, Front und Preisniveau skaliert. Sie ersetzen keine Offerte, zeigen aber, was eine Änderung kostet.
           {' '}{b.fronts} Fronten · {(b.plinth / 1000).toFixed(2)} m Sockel · {(b.worktop / 1000).toFixed(2)} m Abdeckung.
         </p>
       </div>
@@ -94,7 +95,8 @@ export function BomSheet({ project, onSelect }: { project: Project; onSelect: (i
   );
 }
 
-export function IfcSheet({ project, ifc }: { project: Project; ifc: IfcResult }) {
+export function IfcSheet({ project, ifc, book }: { project: Project; ifc: IfcResult; book: Book }) {
+  const pk = pkgOf(project);
   const [all, setAll] = useState(false);
   const lines = ifc.text.split('\n');
   const shown = all ? lines : lines.slice(0, 220);
@@ -107,7 +109,10 @@ export function IfcSheet({ project, ifc }: { project: Project; ifc: IfcResult })
             <h2>IFC4 · das Modell</h2>
             <p class="hint">Der 3D-Ansicht liegt genau diese Datei zugrunde: geschrieben aus dem Plan, gelesen von ifc-lite. Was hier fehlt, fehlt auch im Modell.</p>
           </div>
-          <button class="primary" onClick={() => download(`${fileSafe(project.name)}.ifc`, ifc.text, 'application/x-step')}>IFC speichern</button>
+          <div class="row">
+            <button class="primary" onClick={() => download(`${fileSafe(project.name)}.ifc`, ifc.text, 'application/x-step')}>IFC {project.name}</button>
+            {book.rooms.length > 1 && <button onClick={() => download(`${fileSafe(book.name)}.ifc`, buildIfc(book.rooms, { name: book.name }).text, 'application/x-step')} title="Alle Räume in einer Datei, je ein IfcSpace">IFC ganze Wohnung</button>}
+          </div>
         </div>
         <div class="counts" style={{ marginTop: 10 }}>
           {Object.entries(ifc.counts).map(([cls, n]) => (
@@ -116,9 +121,10 @@ export function IfcSheet({ project, ifc }: { project: Project; ifc: IfcResult })
           <div><span>Datei</span><b>{(bytes / 1024).toFixed(0)} kB · {lines.length} Zeilen</b></div>
         </div>
         <ul class="hint" style={{ paddingLeft: 18, marginTop: 10 }}>
-          <li>Schränke als <span class="mono">IfcFurniture</span>, Geräte als <span class="mono">IfcElectricAppliance</span> (DISHWASHER, FRIDGE_FREEZER, ELECTRICCOOKER), Spüle als <span class="mono">IfcSanitaryTerminal</span> SINK, Abdeckung als <span class="mono">IfcSystemFurnitureElement</span> WORKSURFACE.</li>
-          <li>Ausschnitte für Spüle und Kochfeld und das Becken als Boolesche Differenz (<span class="mono">IfcBooleanResult</span>), Fenster und Türen mit <span class="mono">IfcOpeningElement</span> in der Wand.</li>
-          <li>Je Element <span class="mono">ADMP_Kueche</span> mit Massen, Masssystem, Front und Richtpreis; alle klassiert nach BKP 258 Kücheneinrichtungen.</li>
+          <li>Möbel als <span class="mono">IfcFurniture</span>, Geräte als <span class="mono">IfcElectricAppliance</span> (DISHWASHER, FRIDGE_FREEZER, ELECTRICCOOKER, WASHINGMACHINE, TUMBLEDRYER), Spüle, Ausguss, Waschtisch, WC, Dusche und Wanne als <span class="mono">IfcSanitaryTerminal</span> (SINK, WASHHANDBASIN, TOILETPAN, SHOWER, BATH), Handtuchradiator als <span class="mono">IfcSpaceHeater</span>, Abdeckung als <span class="mono">IfcSystemFurnitureElement</span> WORKSURFACE.</li>
+          <li>Ausschnitte und Becken als Boolesche Differenz (<span class="mono">IfcBooleanResult</span>), Fenster und Türen mit <span class="mono">IfcOpeningElement</span> in der Wand.</li>
+          <li>Je Element <span class="mono">{pk.pset}</span> mit Raumpaket, Massen, Front und Richtpreis; klassiert nach BKP: {pk.id === 'kueche' ? '258 Kücheneinrichtungen' : `${pk.bkp[0]} ${pk.bkp[1]}, Sanitärapparate 251`}.</li>
+          <li>Mehrere Räume: je ein <span class="mono">IfcSpace</span> im selben Geschoss, an der Stelle aus dem Architekturmodell oder nebeneinander.</li>
           <li>GlobalIds aus den Element-Kennungen: derselbe Plan gibt dieselbe Datei, Änderungen lassen sich vergleichen.</li>
         </ul>
         <pre class="ifctext">{shown.join('\n')}{!all && lines.length > shown.length ? `\n… ${lines.length - shown.length} weitere Zeilen` : ''}</pre>

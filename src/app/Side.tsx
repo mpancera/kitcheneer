@@ -2,18 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Left column: project, room, proposal, library, settings. */
+/** Left column: the rooms, the open room, proposal, library, settings. */
 
 import { useState } from 'preact/hooks';
 import {
-  CATALOG, FRONTS, WORKTOPS, defaultSettings, lRoom, newItem, rectRoom, uid, wallOf,
-  type CatalogEntry, type ItemType, type Opening, type Project, type Settings, type System,
+  CATALOG, FRONTS, WORKTOPS, lRoom, newItem, rectRoom, uid, wallOf,
+  type ItemType, type Opening, type PackageId, type Project, type Settings, type System,
 } from '../model.js';
-import { FORMS, fillGaps, freeSpot, propose, type Form } from '../layout.js';
+import { fillGaps, freeSpot } from '../layout.js';
+import { PACKAGES, PACKAGE_ORDER, guessPackage, pkgOf } from '../packages/index.js';
 import { AdmpIcon } from './AdmpIcon.js';
 import { dragging, type Mode } from './Plan.js';
 import { frontsOf } from './Elevations.js';
-import { demoProject, download, fileSafe, type Store } from '../store.js';
+import { demoBook, download, fileSafe, normalize, type Book, type Store } from '../store.js';
 import { meshes } from '../geometry.js';
 import { readModel, roomFromSpace, type IfcModel } from '../ifcImport.js';
 
@@ -27,17 +28,26 @@ interface Props {
 }
 
 export function Side({ store, mode, setMode, onSelect, selectedId, toast }: Props) {
-  const { project, set } = store;
+  const { project, set, book } = store;
   const { room, settings } = project;
+  const pk = pkgOf(project);
   const [open, setOpen] = useState<Record<string, boolean>>({ raum: false, vorschlag: true, lib: true, einst: false });
   const toggle = (k: string) => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const setS = (patch: Partial<Settings>) => set((p) => ({ ...p, settings: { ...p.settings, ...patch } }));
 
-  const doPropose = (f: Form) => {
-    const r = propose(project, f);
-    set((p) => ({ ...p, items: r.items }));
+  const doPropose = (f: string) => {
+    const r = pk.propose(project, f);
+    set((p) => ({ ...p, items: r.items, settings: { ...p.settings, ...r.settings } }));
     onSelect(null);
-    toast(r.notes.length ? r.notes.join(' ') : `${FORMS.find((x) => x.key === f)!.label}: ${r.items.length} Elemente gesetzt.`);
+    toast(r.notes.length ? r.notes.join(' ') : `${pk.forms.find((x) => x.key === f)!.label}: ${r.items.length} Elemente gesetzt.`);
+  };
+
+  const changePkg = (id: PackageId) => {
+    if (id === pk.id) return;
+    const P = PACKAGES[id];
+    // Another kind of room: its settings and library; what stands there stays.
+    set((p) => ({ ...p, pkg: id, settings: { ...P.settings(p.settings.system), priceLevel: p.settings.priceLevel, barrierFree: p.settings.barrierFree }, name: p.name === pk.roomName || p.name.startsWith(`${pk.roomName} `) ? p.name.replace(pk.roomName, P.roomName) : p.name }));
+    toast(`Raum ist jetzt ${P.label}: Bibliothek, Vorschläge und Prüfungen gewechselt.`);
   };
 
   const add = (type: ItemType) => {
@@ -49,45 +59,76 @@ export function Side({ store, mode, setMode, onSelect, selectedId, toast }: Prop
     onSelect(placed.id);
   };
 
-  const groups: Array<CatalogEntry['group']> = ['Unterbau', 'Geräte', 'Hochbau', 'Oberbau', 'Clever', 'Schreiner', 'Frei'];
-
   return (
     <aside class="side">
       <div class="brand">
         <AdmpIcon size={34} />
-        <h1>Küchenplaner</h1>
-        <p>ADMP · Architektur &amp; Digitale Methoden</p>
+        <h1>Interiors</h1>
+        <p>ADMP · Küche, Hauswirtschaft, Bad auf ifc-lite</p>
       </div>
 
       <section class="stack">
         <div class="row spread">
-          <h3>Projekt</h3>
+          <h3>Räume</h3>
           <div class="row">
             <button class="small" onClick={store.undo} disabled={!store.canUndo} title="Rückgängig (Ctrl+Z)">↶</button>
             <button class="small" onClick={store.redo} disabled={!store.canRedo} title="Wiederholen (Ctrl+Y)">↷</button>
           </div>
         </div>
-        <input value={project.name} onInput={(e) => set((p) => ({ ...p, name: (e.target as HTMLInputElement).value }))} aria-label="Projektname" />
+        <input value={book.name} onInput={(e) => store.setBook((b) => ({ ...b, name: (e.target as HTMLInputElement).value }))} aria-label="Name der Wohnung" />
+        <div class="rooms">
+          {book.rooms.map((r, i) => (
+            <div key={r.id ?? i} class={`roomrow${i === book.active ? ' on' : ''}`} onClick={() => { store.open(i); onSelect(null); }}>
+              <PkgIcon id={r.pkg ?? 'kueche'} />
+              <span class="grow">{r.name}</span>
+              <span class="muted mono small">{r.items.length}</span>
+              {book.rooms.length > 1 && <button class="small ghost" title="Raum entfernen" onClick={(e) => { e.stopPropagation(); store.removeRoom(i); onSelect(null); }}>×</button>}
+            </div>
+          ))}
+        </div>
         <div class="row">
-          <button class="small" onClick={() => { set(demoProject()); onSelect(null); }}>Beispiel</button>
-          <button class="small" onClick={() => { set({ version: 1, name: 'Neue Küche', room: rectRoom(4200, 3400, room), items: [], settings: defaultSettings(settings.system) }); onSelect(null); }}>Neu</button>
+          {PACKAGE_ORDER.map((id) => (
+            <button key={id} class="small" onClick={() => { store.addRoom(id); onSelect(null); }} title={`${PACKAGES[id].label} mit Vorschlag dazu: ${PACKAGES[id].intro}`}>+ {PACKAGES[id].label}</button>
+          ))}
+        </div>
+        <div class="row">
+          <button class="small" onClick={() => { store.setBook(demoBook()); onSelect(null); }} title="Küche, Hauswirtschaft und Bad als Beispiel">Beispiel</button>
           <label class="small" style={{ cursor: 'pointer' }}>
             <span class="chipbtn">Öffnen</span>
-            <input type="file" accept=".json,.kueche" style={{ display: 'none' }} onChange={async (e) => {
+            <input type="file" accept=".json" style={{ display: 'none' }} onChange={async (e) => {
               const f = (e.target as HTMLInputElement).files?.[0];
               if (!f) return;
               try {
-                const p = JSON.parse(await f.text()) as Project;
-                if (p.version !== 1 || !p.room) throw new Error('kein Küchenprojekt');
-                set({ ...p, settings: { ...defaultSettings(p.settings?.system), ...p.settings } });
+                const data = JSON.parse(await f.text()) as Book | Project;
+                if ((data as Book).version === 2 && (data as Book).rooms) {
+                  const b = data as Book;
+                  store.setBook({ ...b, rooms: b.rooms.map(normalize), active: 0 });
+                } else if ((data as Project).version === 1 && (data as Project).room) {
+                  // A single room from the kitchen planner: added to the set.
+                  store.setBook((b) => ({ ...b, rooms: [...b.rooms, normalize(data as Project)], active: b.rooms.length }));
+                } else throw new Error('keine Raumplanung');
+                onSelect(null);
                 toast(`${f.name} geöffnet.`);
               } catch (err) {
                 toast(`Nicht lesbar: ${err instanceof Error ? err.message : String(err)}`);
               }
             }} />
           </label>
-          <button class="small" onClick={() => download(`${fileSafe(project.name)}.kueche.json`, JSON.stringify(project, null, 1), 'application/json')}>Speichern</button>
+          <button class="small" onClick={() => download(`${fileSafe(book.name)}.interiors.json`, JSON.stringify(book, null, 1), 'application/json')}>Speichern</button>
         </div>
+      </section>
+
+      <section class="stack">
+        <div class="row spread">
+          <h3>Raumart</h3>
+          <div class="seg">
+            {PACKAGE_ORDER.map((id) => (
+              <button key={id} class={pk.id === id ? 'on' : ''} onClick={() => changePkg(id)} title={PACKAGES[id].intro}>{PACKAGES[id].label}</button>
+            ))}
+          </div>
+        </div>
+        <input value={project.name} onInput={(e) => set((p) => ({ ...p, name: (e.target as HTMLInputElement).value }))} aria-label="Name des Raums" />
+        <p class="hint">{pk.intro}.</p>
       </section>
 
       <section class="stack">
@@ -98,7 +139,7 @@ export function Side({ store, mode, setMode, onSelect, selectedId, toast }: Prop
             <button class={mode === 'raum' ? 'on' : ''} onClick={() => { setMode('raum'); setOpen((o) => ({ ...o, raum: true })); }}>Raum</button>
           </div>
         </div>
-        {open.raum && <RoomPanel store={store} toast={toast} />}
+        {open.raum && <RoomPanel store={store} toast={toast} onSelect={onSelect} />}
         {!open.raum && <p class="hint">{room.name} · {room.pts.length} Wände · {room.openings.length} Öffnungen{room.source ? ` · aus ${room.source}` : ''}</p>}
       </section>
 
@@ -107,13 +148,13 @@ export function Side({ store, mode, setMode, onSelect, selectedId, toast }: Prop
         {open.vorschlag && (
           <>
             <div class="forms">
-              {FORMS.map((f) => (
+              {pk.forms.map((f) => (
                 <button key={f.key} onClick={() => doPropose(f.key)} title={f.hint}>
-                  <FormIcon form={f.key} />
+                  <FormIcon d={f.icon} />
                   {f.label}
                 </button>
               ))}
-              <button onClick={() => {
+              {pk.fillsGaps && <button onClick={() => {
                 const added = fillGaps(project);
                 if (!added.length) return toast('Keine Lücken gefunden.');
                 set((p) => ({ ...p, items: [...p.items, ...added] }));
@@ -121,22 +162,22 @@ export function Side({ store, mode, setMode, onSelect, selectedId, toast }: Prop
               }} title="Lücken in den Zeilen mit Passleisten oder Schränken nach Mass füllen">
                 <svg width="22" height="16" viewBox="0 0 22 16"><rect x="1" y="4" width="7" height="10" fill="none" stroke="currentColor" /><rect x="14" y="4" width="7" height="10" fill="none" stroke="currentColor" /><rect x="8.5" y="4" width="5" height="10" fill="currentColor" opacity=".35" /></svg>
                 Lücken schliessen
-              </button>
+              </button>}
             </div>
-            <p class="hint">Legt eine Küche nach Regeln in den Raum: Spüle unters Fenster, Geschirrspüler daneben, Kochfeld mit Abstellflächen, Hochschränke ans Ende. Danach frei ändern.</p>
+            <p class="hint">{pk.formsHint}</p>
           </>
         )}
       </section>
 
       <section class="stack">
-        <h3 style={{ cursor: 'pointer' }} onClick={() => toggle('lib')}>{open.lib ? '▾' : '▸'} Bibliothek {settings.system} {settings.system === 'SMS' ? '55' : '60'}</h3>
+        <h3 style={{ cursor: 'pointer' }} onClick={() => toggle('lib')}>{open.lib ? '▾' : '▸'} Bibliothek {pk.label}{pk.show.system ? ` ${settings.system} ${settings.system === 'SMS' ? '55' : '60'}` : ''}</h3>
         {open.lib && (
           <>
             <div class="lib">
-              {groups.map((g) => [
-                <div class="libgroup" key={g}>{g === 'Clever' ? 'Clevere Lösungen' : g === 'Schreiner' ? 'Schreinerarbeit nach Mass' : g}</div>,
-                ...Object.values(CATALOG)
-                  .filter((c) => c.group === g)
+              {pk.library.map((g) => [
+                <div class="libgroup" key={g.label}>{g.label}</div>,
+                ...g.types
+                  .map((t) => CATALOG[t])
                   .map((c) => (
                     <div
                       key={c.type}
@@ -167,7 +208,7 @@ export function Side({ store, mode, setMode, onSelect, selectedId, toast }: Prop
         {open.einst && <SettingsPanel project={project} setS={setS} set={set} />}
         {!open.einst && (
           <p class="hint">
-            {settings.system} · Arbeitshöhe {settings.worktopHeight / 10} cm · {FRONTS.find((f) => f.key === settings.front)?.label} · {WORKTOPS.find((w) => w.key === settings.worktop)?.label}
+            {pk.show.system ? `${settings.system} · ` : ''}{pk.show.worktopLabel} {settings.worktopHeight / 10} cm · {FRONTS.find((f) => f.key === settings.front)?.label} · {WORKTOPS.find((w) => w.key === settings.worktop)?.label}
           </p>
         )}
       </section>
@@ -177,6 +218,7 @@ export function Side({ store, mode, setMode, onSelect, selectedId, toast }: Prop
 
 function SettingsPanel({ project, setS, set }: { project: Project; setS: (p: Partial<Settings>) => void; set: Store['set'] }) {
   const s = project.settings;
+  const show = pkgOf(project).show;
   const num = (k: keyof Settings, label: string) => (
     <label>
       {label}
@@ -201,6 +243,7 @@ function SettingsPanel({ project, setS, set }: { project: Project; setS: (p: Par
   };
   return (
     <div class="stack">
+      {show.system && <>
       <div class="row spread">
         <span class="small muted">Masssystem</span>
         <div class="seg">
@@ -209,13 +252,14 @@ function SettingsPanel({ project, setS, set }: { project: Project; setS: (p: Par
         </div>
       </div>
       <p class="hint">Beim Wechsel werden Normbreiten umgerechnet (55 ↔ 60), Masse nach Mass bleiben.</p>
+      </>}
       <div class="grid2">
-        {num('worktopHeight', 'Arbeitshöhe')}
+        {num('worktopHeight', show.worktopLabel)}
         {num('worktopThickness', 'Abdeckung')}
-        {num('plinthHeight', 'Sockel')}
-        {num('upperBottom', 'UK Oberbau')}
-        {num('upperHeight', 'Höhe Oberbau')}
-        {num('tallHeight', 'Höhe Hochbau')}
+        {show.plinth && num('plinthHeight', 'Sockel')}
+        {show.upper && num('upperBottom', 'UK Oberbau')}
+        {show.upper && show.kitchenOptions && num('upperHeight', 'Höhe Oberbau')}
+        {show.tall && num('tallHeight', 'Höhe Hochbau')}
         <label>
           Front
           <select value={s.front} onChange={(e) => setS({ front: (e.target as HTMLSelectElement).value })}>
@@ -238,15 +282,17 @@ function SettingsPanel({ project, setS, set }: { project: Project; setS: (p: Par
           </select>
         </label>
       </div>
-      <label class="check"><input type="checkbox" checked={s.barrierFree} onChange={(e) => setS({ barrierFree: (e.target as HTMLInputElement).checked })} />Hindernisfrei (SIA 500): 1.40 m vor den Zeilen</label>
+      <label class="check"><input type="checkbox" checked={s.barrierFree} onChange={(e) => setS({ barrierFree: (e.target as HTMLInputElement).checked })} />Hindernisfrei (SIA 500): 1.40 m vor den Objekten</label>
+      {show.kitchenOptions && <>
       <label class="check"><input type="checkbox" checked={!!s.plinthDrawers} onChange={(e) => setS({ plinthDrawers: (e.target as HTMLInputElement).checked })} />Sockelschubladen statt Sockelblende</label>
       <label class="check"><input type="checkbox" checked={!!s.toCeiling} onChange={(e) => setS({ toCeiling: (e.target as HTMLInputElement).checked })} />Hoch- und Oberbau bis an die Decke (Blende)</label>
       <label class="check"><input type="checkbox" checked={!!s.splashback} onChange={(e) => setS({ splashback: (e.target as HTMLInputElement).checked })} />Glasrückwand zwischen Abdeckung und Oberbau</label>
+      </>}
     </div>
   );
 }
 
-function RoomPanel({ store, toast }: { store: Store; toast: (s: string) => void }) {
+function RoomPanel({ store, toast, onSelect }: { store: Store; toast: (s: string) => void; onSelect: (id: string | null) => void }) {
   const { project, set } = store;
   const { room } = project;
   const [model, setModel] = useState<{ m: IfcModel; name: string } | null>(null);
@@ -364,11 +410,30 @@ function RoomPanel({ store, toast }: { store: Store; toast: (s: string) => void 
                 if (!r) return toast('Für diesen Raum fand ifc-lite keine Grundfläche.');
                 set((p) => ({ ...p, room: r, items: [] }));
                 toast(`${r.name}: ${r.pts.length} Wände, ${r.openings.length} Öffnungen übernommen. Jetzt einen Vorschlag wählen.`);
-              }}>
-                <span>{sp.name} {sp.longName}</span>
+              }} title="In den offenen Raum übernehmen">
+                <span><PkgIcon id={guessPackage(`${sp.name} ${sp.longName}`)} /> {sp.name} {sp.longName}</span>
                 <span class="muted mono">{sp.area.toFixed(1)} m²</span>
               </button>
             ))}
+            {model.m.spaces.length > 1 && (
+              <button class="small" onClick={() => {
+                // Every space as a room of its own, at its place in the building, with a package from its name.
+                const rooms = model.m.spaces.flatMap((sp) => {
+                  const r = roomFromSpace(model.m, sp.expressId, model.name);
+                  if (!r) return [];
+                  const pkg = guessPackage(`${sp.name} ${sp.longName}`);
+                  const P = PACKAGES[pkg];
+                  return [normalize({ version: 1, pkg, name: r.name, room: r, items: [], settings: P.settings(project.settings.system) })];
+                });
+                if (!rooms.length) return toast('ifc-lite fand für keinen Raum eine Grundfläche.');
+                store.setBook((b) => ({ ...b, name: model.name.replace(/\.ifc$/i, ''), rooms, active: 0 }));
+                onSelect(null);
+                toast(`${rooms.length} Räume übernommen, je nach Name als Küche, Hauswirtschaft oder Bad. Die Wohnung exportiert an Ort und Stelle.`);
+              }}>
+                <span>Alle {model.m.spaces.length} Räume übernehmen</span>
+                <span class="muted">ersetzt die Mappe</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -403,17 +468,24 @@ function Tile({ type, project }: { type: ItemType; project: Project }) {
   );
 }
 
-function FormIcon({ form }: { form: Form }) {
-  const p: Record<Form, string> = {
-    zeile: 'M2 3h18v4H2z',
-    zweizeilig: 'M2 2h18v4H2zM2 12h18v4H2z',
-    l: 'M2 2h18v4H6v10H2z',
-    u: 'M2 2h18v14h-4V6H6v10H2z',
-    insel: 'M2 2h18v4H6v10H2zM10 10h8v4h-8z',
-  };
+function FormIcon({ d }: { d: string }) {
   return (
     <svg width="22" height="18" viewBox="0 0 22 18">
-      <path d={p[form]} fill="currentColor" fill-opacity=".25" stroke="currentColor" stroke-width="1" />
+      <path d={d} fill="currentColor" fill-opacity=".25" stroke="currentColor" stroke-width="1" />
+    </svg>
+  );
+}
+
+/** A small sign for a room package. */
+export function PkgIcon({ id }: { id: PackageId }) {
+  const d: Record<PackageId, string> = {
+    kueche: 'M2 9h12v5H2zM4 5.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M9 5.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
+    hauswirtschaft: 'M3 2h10v12H3zM5 8.5a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+    bad: 'M2 8h12v2a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4zM4 8V4a2 2 0 0 1 4 0',
+  };
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" style={{ verticalAlign: '-3px', flex: 'none' }} aria-label={PACKAGES[id].label}>
+      <path d={d[id]} fill="none" stroke="currentColor" stroke-width="1.1" />
     </svg>
   );
 }

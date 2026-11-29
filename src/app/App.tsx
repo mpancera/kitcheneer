@@ -3,8 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { useStore } from '../store.js';
-import { check, type Finding } from '../checks.js';
+import { useStore, type Book } from '../store.js';
+import type { InteriorsHost } from '../host.js';
+import type { Finding } from '../checks.js';
+import { check } from '../packages/index.js';
 import { buildIfc } from '../ifc.js';
 import { bom, chf } from '../bom.js';
 import { dirOf, left, uid } from '../model.js';
@@ -17,9 +19,17 @@ import { BomSheet, IfcSheet } from './Sheets.js';
 
 type Tab = 'plan' | 'ansichten' | '3d' | 'liste' | 'ifc';
 
-export function App() {
-  const store = useStore();
-  const { project, set } = store;
+export interface AppProps {
+  /** Rooms to start with instead of the ones kept in the browser. */
+  initial?: Book;
+  /** A host such as an ifc-lite viewer: gets the IFC of the open rooms and changes of the rooms. */
+  host?: InteriorsHost;
+}
+
+export function App({ initial, host }: AppProps = {}) {
+  const store = useStore(initial);
+  const { project, set, book } = store;
+  const [whole, setWhole] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('plan');
   const [mode, setMode] = useState<Mode>('moebel');
@@ -35,7 +45,17 @@ export function App() {
   };
 
   const findings = useMemo(() => check(project), [project]);
+  // Tell the host: the IFC of all rooms, a moment after the last change.
+  useEffect(() => {
+    if (!host) return;
+    const h = setTimeout(() => {
+      host.onChange?.(store.book);
+      if (host.showIfc) host.showIfc(buildIfc(store.book.rooms, { name: store.book.name }).text, `${store.book.name}.ifc`);
+    }, 600);
+    return () => clearTimeout(h);
+  }, [host, store.book]);
   const ifc = useMemo(() => buildIfc(project), [project]);
+  const ifcAll = useMemo(() => (whole && book.rooms.length > 1 ? buildIfc(book.rooms, { name: book.name }) : null), [whole, book.rooms, book.name]);
   const total = useMemo(() => bom(project).total, [project]);
   useEffect(() => setFocus(null), [project.items.length]);
   const fitKey = `${project.room.pts.length}|${project.room.source ?? ''}|${project.room.pts.map((p) => `${p.x},${p.y}`).join(';').length}|${tab}|${split}`;
@@ -131,7 +151,7 @@ export function App() {
                 <div class="seg">
                   <button class={layers.dims ? 'on' : ''} onClick={() => setLayers({ ...layers, dims: !layers.dims })}>Masse</button>
                   <button class={layers.labels ? 'on' : ''} onClick={() => setLayers({ ...layers, labels: !layers.labels })}>Kürzel</button>
-                  <button class={layers.triangle ? 'on' : ''} onClick={() => setLayers({ ...layers, triangle: !layers.triangle })}>Arbeitsdreieck</button>
+                  {(project.pkg ?? 'kueche') === 'kueche' && <button class={layers.triangle ? 'on' : ''} onClick={() => setLayers({ ...layers, triangle: !layers.triangle })}>Arbeitsdreieck</button>}
                   <button class={layers.upper ? 'on' : ''} onClick={() => setLayers({ ...layers, upper: !layers.upper })}>Oberbau</button>
                 </div>
                 <button class={split ? 'on' : ''} onClick={() => setSplit(!split)} title="3D daneben zeigen">{split ? '3D ausblenden' : '3D daneben'}</button>
@@ -139,9 +159,21 @@ export function App() {
             </>
           )}
           {tab === 'ansichten' && <Elevations project={project} selected={selected} onSelect={setSelected} />}
-          {tab === '3d' && <View3D ifc={ifc} selected={selected} onSelect={setSelected} />}
+          {tab === '3d' && (
+            <>
+              <View3D ifc={ifcAll ?? ifc} selected={selected} onSelect={(id) => setSelected(id && project.items.some((i) => i.id === id) ? id : null)} />
+              {book.rooms.length > 1 && (
+                <div class="overlay">
+                  <div class="seg">
+                    <button class={!whole ? 'on' : ''} onClick={() => setWhole(false)}>{project.name}</button>
+                    <button class={whole ? 'on' : ''} onClick={() => setWhole(true)} title="Alle Räume in einem Modell, an ihrem Ort aus dem IFC oder nebeneinander">Ganze Wohnung · {book.rooms.length} Räume</button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
           {tab === 'liste' && <BomSheet project={project} onSelect={setSelected} />}
-          {tab === 'ifc' && <IfcSheet project={project} ifc={ifc} />}
+          {tab === 'ifc' && <IfcSheet project={project} ifc={ifc} book={book} />}
         </div>
       </main>
       <Inspector store={store} selected={selected} onSelect={setSelected} findings={findings} focus={focus} setFocus={setFocus} />

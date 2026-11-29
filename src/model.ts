@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The kitchen as data. Everything is in millimetres, plan x to the east and
+ * A room and its fittings as data: kitchen, utility room or bathroom. Everything is in millimetres, plan x to the east and
  * y to the north, the room a polygon running counter-clockwise, so the inside
  * of every wall lies to its left.
  *
@@ -46,9 +46,19 @@ export interface Room {
   open?: number[];
   /** Where the room came from, if it was read from an IFC. */
   source?: string;
+  /** Where the room's origin lies in the building, mm: kept from the IFC so the whole flat exports in place. */
+  at?: { x: number; y: number; z: number };
 }
 
-export type Band = 'unter' | 'hoch' | 'ober' | 'frei';
+/**
+ * How an element sits: base units under the worktop, tall units, wall units,
+ * free-standing, or against a wall at its own height without worktop
+ * (toilet, shower, bath, pre-wall, radiator).
+ */
+export type Band = 'unter' | 'hoch' | 'ober' | 'frei' | 'wand';
+
+/** The room packages: what kind of room a plan is for. */
+export type PackageId = 'kueche' | 'hauswirtschaft' | 'bad';
 
 export type ItemType =
   | 'unterschrank'
@@ -82,7 +92,28 @@ export type ItemType =
   | 'sonder_hoch'
   | 'sonder_ober'
   | 'sonder_regal'
-  | 'blende';
+  | 'blende'
+  // Utility room
+  | 'waschmaschine'
+  | 'tumbler'
+  | 'ausguss'
+  | 'waschturm'
+  | 'waeschesammler'
+  | 'buegelstation'
+  | 'putzschrank'
+  | 'trockenlift'
+  // Bathroom
+  | 'waschtisch'
+  | 'waschtisch_doppel'
+  | 'bad_unter'
+  | 'spiegelschrank'
+  | 'bad_hoch'
+  | 'wc'
+  | 'dusche'
+  | 'dusche_walkin'
+  | 'badewanne'
+  | 'vorwand'
+  | 'handtuchradiator';
 
 export interface Item {
   id: string;
@@ -144,6 +175,10 @@ export interface Settings {
 
 export interface Project {
   version: 1;
+  /** Stable id within a set of rooms. */
+  id?: string;
+  /** The room package; plans from before the packages are kitchens. */
+  pkg?: PackageId;
   name: string;
   room: Room;
   items: Item[];
@@ -166,8 +201,18 @@ export interface CatalogEntry {
   /** Appliance price, CHF, level "mittel". */
   appliance?: number;
   /** Has a cut-out in the worktop. */
-  cutout?: 'spuele' | 'kochfeld';
-  group: 'Unterbau' | 'Geräte' | 'Hochbau' | 'Oberbau' | 'Frei' | 'Clever' | 'Schreiner';
+  cutout?: Cutout;
+  /** Basins in one vanity top. */
+  basins?: number;
+  group: string;
+  /** Wall-hung: carcass height below the top, no plinth. */
+  hung?: number;
+  /** Stands on the floor without a plinth (appliances that go under the worktop). */
+  noPlinth?: boolean;
+  /** Not in the SMS/EURO grid: sanitary objects and appliances have their own sizes. */
+  noGrid?: boolean;
+  /** BKP number and title, if the element belongs elsewhere than its room package says. */
+  bkp?: [string, string];
   /** Default elevation and height, for elements that do not follow the bands. */
   z?: number;
   /** Free in all sizes: joinery made to measure. */
@@ -178,6 +223,8 @@ export interface CatalogEntry {
   extracts?: boolean;
   hint: string;
 }
+
+export type Cutout = 'spuele' | 'kochfeld' | 'becken';
 
 const SMS = [550, 450, 300, 600, 900, 1100];
 const EURO = [600, 450, 300, 400, 800, 900, 1200];
@@ -365,6 +412,125 @@ export const CATALOG: Record<ItemType, CatalogEntry> = {
     ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Schreinerarbeit: Blende' },
     hint: 'Deckenblende über dem Hochbau, Seitenblende an einer Wand mit Versatz',
   },
+  // --- Utility room ---------------------------------------------------------------------
+  waschmaschine: {
+    type: 'waschmaschine', label: 'Waschmaschine', short: 'WM', band: 'unter', group: 'Waschen', noPlinth: true, noGrid: true,
+    widths: { SMS: [600], EURO: [600] }, depth: 600, price: 160, appliance: 2600,
+    ifc: { entity: 'IFCELECTRICAPPLIANCE', predefined: 'WASHINGMACHINE', objectType: 'Waschmaschine unterbaufähig' },
+    hint: 'Unterbaufähig unter der Abdeckung: braucht Kalt- und Warmwasser, Ablauf und 85 cm Bauhöhe',
+  },
+  tumbler: {
+    type: 'tumbler', label: 'Tumbler', short: 'TU', band: 'unter', group: 'Waschen', noPlinth: true, noGrid: true,
+    widths: { SMS: [600], EURO: [600] }, depth: 600, price: 160, appliance: 2300,
+    ifc: { entity: 'IFCELECTRICAPPLIANCE', predefined: 'TUMBLEDRYER', objectType: 'Wärmepumpentrockner unterbaufähig' },
+    hint: 'Wärmepumpe: kein Abluftrohr, das Kondensat läuft in den Ablauf der Waschmaschine',
+  },
+  ausguss: {
+    type: 'ausguss', label: 'Ausguss', short: 'AG', band: 'unter', group: 'Waschen', cutout: 'spuele',
+    widths: { SMS: [550, 450, 600], EURO: [600, 450] }, depth: 600, price: 650, appliance: 780,
+    ifc: { entity: 'IFCSANITARYTERMINAL', predefined: 'SINK', objectType: 'Ausgussbecken mit Unterschrank' },
+    bkp: ['251', 'Allgemeine Sanitärapparate'],
+    hint: 'Tiefes Becken für Putzwasser, Handwäsche und Blumen, mit hoher Armatur',
+  },
+  waschturm: {
+    type: 'waschturm', label: 'Waschturm', short: 'WT', band: 'hoch', group: 'Clever', noGrid: true,
+    widths: { SMS: [650], EURO: [650] }, depth: 650, price: 1900, appliance: 4900,
+    ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Waschturm: Waschmaschine und Tumbler übereinander, erhöht' },
+    hint: 'Waschmaschine auf einem Auszug erhöht, der Tumbler darüber, Türen davor: Ein- und Ausräumen ohne Bücken, halbe Stellfläche',
+  },
+  waeschesammler: {
+    type: 'waeschesammler', label: 'Wäschesortierer', short: 'WS', band: 'unter', group: 'Clever',
+    widths: { SMS: [550, 450], EURO: [600, 450] }, depth: 600, price: 820,
+    ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Unterschrank mit Wäschesortierer' },
+    hint: 'Drei herausnehmbare Körbe für weiss, bunt und fein: die Wäsche ist sortiert, bevor sie in die Maschine geht',
+  },
+  buegelstation: {
+    type: 'buegelstation', label: 'Bügelschrank', short: 'BÜ', band: 'hoch', group: 'Clever',
+    widths: { SMS: [550, 450], EURO: [600, 450] }, depth: 600, price: 1750,
+    ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Hochschrank mit ausklappbarem Bügelbrett' },
+    hint: 'Das Bügelbrett klappt aus dem Schrank, Steckdose und Bügeleisen sind drin: aufgeräumt in zehn Sekunden',
+  },
+  putzschrank: {
+    type: 'putzschrank', label: 'Putzschrank', short: 'PS', band: 'hoch', group: 'Ablage',
+    widths: { SMS: [550, 450, 600], EURO: [600, 450] }, depth: 600, price: 1350,
+    ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Hochschrank für Staubsauger und Putzzeug' },
+    hint: 'Akkusauger an der Ladestation, Besen und Kübel darunter, Steckdose im Schrank',
+  },
+  trockenlift: {
+    type: 'trockenlift', label: 'Deckentrockner', short: 'DT', band: 'ober', group: 'Clever', noGrid: true,
+    widths: { SMS: [1200, 1000, 1600], EURO: [1200, 1000, 1600] }, depth: 600, height: 120, z: 2150, price: 680,
+    ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Wäschetrockner unter der Decke, absenkbar' },
+    hint: 'Hängt unter der Decke und fährt zum Aufhängen herunter: trocknet ohne Strom und ohne Stellfläche',
+  },
+  // --- Bathroom ---------------------------------------------------------------------------
+  waschtisch: {
+    type: 'waschtisch', label: 'Waschtisch', short: 'WA', band: 'unter', group: 'Waschtisch', hung: 480, noGrid: true, cutout: 'becken', basins: 1,
+    widths: { SMS: [800, 600, 1000, 1200], EURO: [800, 600, 1000, 1200] }, depth: 500, price: 1300, appliance: 950,
+    ifc: { entity: 'IFCSANITARYTERMINAL', predefined: 'WASHHANDBASIN', objectType: 'Waschtisch mit Unterbau hängend' },
+    hint: 'Becken in der Platte, Unterbau mit zwei Auszügen, hängend: der Boden bleibt frei zum Putzen',
+  },
+  waschtisch_doppel: {
+    type: 'waschtisch_doppel', label: 'Doppelwaschtisch', short: 'DW', band: 'unter', group: 'Waschtisch', hung: 480, noGrid: true, cutout: 'becken', basins: 2,
+    widths: { SMS: [1600, 1400, 1800], EURO: [1600, 1400, 1800] }, depth: 500, price: 2300, appliance: 1900,
+    ifc: { entity: 'IFCSANITARYTERMINAL', predefined: 'WASHHANDBASIN', objectType: 'Doppelwaschtisch mit Unterbau hängend' },
+    hint: 'Zwei Becken, damit morgens zwei gleichzeitig Platz haben; ab 1.40 m Breite',
+  },
+  bad_unter: {
+    type: 'bad_unter', label: 'Unterschrank Bad', short: 'BU', band: 'unter', group: 'Möbel', hung: 480, noGrid: true,
+    widths: { SMS: [400, 600, 800], EURO: [400, 600, 800] }, depth: 500, price: 760,
+    ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Unterschrank Bad hängend' },
+    hint: 'Hängend neben dem Waschtisch, die Platte läuft durch',
+  },
+  spiegelschrank: {
+    type: 'spiegelschrank', label: 'Spiegelschrank', short: 'SS', band: 'ober', group: 'Waschtisch', noGrid: true,
+    widths: { SMS: [800, 600, 1000, 1200, 1600], EURO: [800, 600, 1000, 1200, 1600] }, depth: 160, height: 700, z: 1150, price: 1250,
+    ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Spiegelschrank mit Licht' },
+    hint: 'Spiegeltüren, Licht und Steckdose innen; so breit wie der Waschtisch',
+  },
+  bad_hoch: {
+    type: 'bad_hoch', label: 'Hochschrank Bad', short: 'BH', band: 'hoch', group: 'Möbel', noGrid: true,
+    widths: { SMS: [400, 350, 600], EURO: [400, 350, 600] }, depth: 350, height: 1700, z: 250, price: 1350,
+    ifc: { entity: 'IFCFURNITURE', predefined: 'USERDEFINED', objectType: 'Hochschrank Bad hängend' },
+    hint: 'Schmal und hängend für Tücher und Vorrat, 35 cm tief',
+  },
+  wc: {
+    type: 'wc', label: 'WC wandhängend', short: 'WC', band: 'wand', group: 'Sanitär', noGrid: true,
+    widths: { SMS: [500], EURO: [500] }, depth: 730, height: 1150, price: 950, appliance: 1350,
+    ifc: { entity: 'IFCSANITARYTERMINAL', predefined: 'TOILETPAN', objectType: 'WC wandhängend vor Installationselement' },
+    hint: 'Keramik 36 cm breit, Sitzhöhe 46 cm, Spülkasten in der Vorwand; das Element ist 50 cm breit',
+  },
+  dusche: {
+    type: 'dusche', label: 'Dusche', short: 'DU', band: 'wand', group: 'Sanitär', noGrid: true,
+    widths: { SMS: [900, 1000, 1200], EURO: [900, 1000, 1200] }, depth: 900, height: 2000, price: 900, appliance: 2100,
+    ifc: { entity: 'IFCSANITARYTERMINAL', predefined: 'SHOWER', objectType: 'Dusche bodeneben mit Glastüre' },
+    hint: 'Bodeneben mit Rinne an der Wand und Glastüre; braucht Gefälle im Unterlagsboden',
+  },
+  dusche_walkin: {
+    type: 'dusche_walkin', label: 'Walk-in-Dusche', short: 'WI', band: 'wand', group: 'Clever', noGrid: true,
+    widths: { SMS: [1400, 1200, 1600], EURO: [1400, 1200, 1600] }, depth: 900, height: 2000, price: 1100, appliance: 2300,
+    ifc: { entity: 'IFCSANITARYTERMINAL', predefined: 'SHOWER', objectType: 'Walk-in-Dusche bodeneben mit fester Glaswand' },
+    hint: 'Eine feste Glaswand, kein Türflügel: offen, hindernisfrei und leicht zu putzen',
+  },
+  badewanne: {
+    type: 'badewanne', label: 'Badewanne', short: 'BW', band: 'wand', group: 'Sanitär', noGrid: true,
+    widths: { SMS: [1700, 1800, 1600], EURO: [1700, 1800, 1600] }, depth: 750, height: 580, price: 450, appliance: 1900,
+    ifc: { entity: 'IFCSANITARYTERMINAL', predefined: 'BATH', objectType: 'Badewanne eingebaut mit Schürze' },
+    hint: 'Eingebaut mit Schürze; unter dem Fenster geht, wenn die Brüstung höher liegt als der Rand',
+  },
+  vorwand: {
+    type: 'vorwand', label: 'Vorwand mit Ablage', short: 'VW', band: 'wand', group: 'Clever', noGrid: true,
+    widths: { SMS: [1200, 800, 1600, 2000], EURO: [1200, 800, 1600, 2000] }, depth: 200, height: 1100, price: 650,
+    ifc: { entity: 'IFCBUILDINGELEMENTPROXY', predefined: 'USERDEFINED', objectType: 'Vorwand mit Ablage und Nische' },
+    bkp: ['271', 'Gipserarbeiten'],
+    hint: 'Die Installationswand wird Ablage: durchgehende Platte auf 1.10 m, eine Nische für Seife und Shampoo',
+  },
+  handtuchradiator: {
+    type: 'handtuchradiator', label: 'Handtuchradiator', short: 'HR', band: 'wand', group: 'Sanitär', noGrid: true,
+    widths: { SMS: [500, 600], EURO: [500, 600] }, depth: 80, height: 1200, z: 300, price: 650,
+    ifc: { entity: 'IFCSPACEHEATER', predefined: 'RADIATOR', objectType: 'Handtuchradiator' },
+    bkp: ['24', 'Heizungsanlagen'],
+    hint: 'Wärmt das Bad und trocknet die Tücher, am Heizkreis oder elektrisch',
+  },
 };
 
 export const FRONTS: Front[] = [
@@ -384,8 +550,8 @@ export const WORKTOPS: Front[] = [
 
 export const PRICE_LEVEL = { basis: 0.75, mittel: 1, gehoben: 1.6 } as const;
 
-export function defaultSettings(system: System = 'SMS'): Settings {
-  return {
+export function defaultSettings(system: System = 'SMS', pkg: PackageId = 'kueche'): Settings {
+  const base: Settings = {
     system,
     worktopHeight: 900,
     worktopThickness: 40,
@@ -402,6 +568,10 @@ export function defaultSettings(system: System = 'SMS'): Settings {
     barrierFree: false,
     priceLevel: 'mittel',
   };
+  if (pkg === 'hauswirtschaft') return { ...base, worktopHeight: 920, upperBottom: 1500, clearance: 1100, worktop: 'kunststein' };
+  // Bathroom: the vanity top at 85 cm, mirror cabinet above, 80 cm in front of the objects.
+  if (pkg === 'bad') return { ...base, worktopHeight: 850, worktopThickness: 30, worktopOverhang: 10, upperBottom: 1150, tallHeight: 2000, clearance: 800, front: 'eiche', worktop: 'keramik' };
+  return base;
 }
 
 export function bandOf(it: Item): Band {
@@ -414,9 +584,17 @@ export function zRange(it: Item, s: Settings): [number, number] {
   if (it.z !== undefined && it.h !== undefined) return [it.z, it.z + it.h];
   switch (c.band) {
     case 'unter':
-      return [0, s.worktopHeight];
+      return [c.hung ? carcassTop(s) - c.hung : 0, s.worktopHeight];
     case 'hoch':
+      if (c.z !== undefined) {
+        const z = it.z ?? c.z;
+        return [z, z + (it.h ?? c.height ?? s.tallHeight - z)];
+      }
       return [0, it.h ?? s.tallHeight];
+    case 'wand': {
+      const z = it.z ?? c.z ?? 0;
+      return [z, z + (it.h ?? c.height ?? 1000)];
+    }
     case 'ober': {
       const z = it.z ?? c.z ?? (it.type === 'regal' ? s.upperBottom + 150 : s.upperBottom);
       return [z, z + (it.h ?? c.height ?? s.upperHeight)];
@@ -431,6 +609,22 @@ export function zRange(it: Item, s: Settings): [number, number] {
 /** Carcass top for base units: worktop height less the worktop. */
 export function carcassTop(s: Settings): number {
   return s.worktopHeight - s.worktopThickness;
+}
+
+/** Bottom and top of the carcass of a base or tall unit: above the plinth, or hung, or on the floor. */
+export function carcassRange(it: Item, s: Settings): [number, number] {
+  const c = CATALOG[it.type];
+  const [z0, z1] = zRange(it, s);
+  const top = c.band === 'unter' ? carcassTop(s) : z1;
+  if (c.hung || (c.band === 'hoch' && c.z !== undefined)) return [z0, top];
+  if (c.noPlinth) return [0, top];
+  return [s.plinthHeight, top];
+}
+
+/** Has a plinth under it. */
+export function hasPlinth(it: Item): boolean {
+  const c = CATALOG[it.type];
+  return (c.band === 'unter' || c.band === 'hoch') && !c.hung && !c.noPlinth && c.z === undefined;
 }
 
 // --- Geometry -------------------------------------------------------------------------
@@ -558,13 +752,37 @@ export function newItem(type: ItemType, s: Settings, at: Partial<Item> = {}): It
     y: 0,
     rot: 0,
     w: c.widths[s.system][0],
-    d: c.band === 'ober' && !c.custom && !['regal', 'aufsatzschrank'].includes(type) ? s.upperDepth : c.depth,
+    d: c.band === 'ober' && !c.custom && c.height === undefined ? s.upperDepth : c.depth,
     ...at,
   };
 }
 
 /** A rectangular room with a window and a door, the starting point of a new plan. */
-export function demoRoom(): Room {
+export function demoRoom(pkg: PackageId = 'kueche'): Room {
+  if (pkg === 'bad') {
+    return {
+      name: 'Bad',
+      pts: [{ x: 0, y: 0 }, { x: 3200, y: 0 }, { x: 3200, y: 2600 }, { x: 0, y: 2600 }],
+      height: 2500,
+      wallThickness: 150,
+      openings: [
+        { id: 'o1', kind: 'fenster', wall: 2, offset: 900, width: 900, sill: 1200, height: 1000 },
+        { id: 'o2', kind: 'tuer', wall: 0, offset: 2250, width: 800, sill: 0, height: 2100, hinge: 'b', inward: true },
+      ],
+    };
+  }
+  if (pkg === 'hauswirtschaft') {
+    return {
+      name: 'Hauswirtschaft',
+      pts: [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 2400 }, { x: 0, y: 2400 }],
+      height: 2500,
+      wallThickness: 150,
+      openings: [
+        { id: 'o1', kind: 'fenster', wall: 1, offset: 900, width: 800, sill: 1200, height: 1000 },
+        { id: 'o2', kind: 'tuer', wall: 0, offset: 2050, width: 800, sill: 0, height: 2100, hinge: 'b', inward: true },
+      ],
+    };
+  }
   return {
     name: 'Küche',
     pts: [

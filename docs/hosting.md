@@ -1,4 +1,4 @@
-# Hosting: kueche.admp.ch
+# Hosting
 
 Wie drawing2ifc.admp.ch eine statische Seite auf Cloudflare Pages.
 

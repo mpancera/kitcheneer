@@ -295,7 +295,7 @@ export function Plan({ store, selected, onSelect, mode, findings, focus, layers,
   }
 
   // Elements: base and tall first, then free ones, wall units dashed on top.
-  const order = (it: Item) => ({ unter: 1, hoch: 2, frei: 3, ober: 4 })[bandOf(it)];
+  const order = (it: Item) => ({ unter: 1, wand: 1, hoch: 2, frei: 3, ober: 4 })[bandOf(it)];
   const sorted = [...items].sort((a, b) => order(a) - order(b));
   for (const it of sorted) {
     const band = bandOf(it);
@@ -317,7 +317,92 @@ export function Plan({ store, selected, onSelect, mode, findings, focus, layers,
       const B = S(b);
       return <line x1={A.x} y1={A.y} x2={B.x} y2={B.y} stroke={stroke} stroke-width={0.6} {...extra} />;
     };
+    /** An ellipse in the element's frame, as a polygon. */
+    const ell = (cx: number, cy: number, rx: number, ry: number, extra: Record<string, string | number> = {}) => {
+      const q: Pt[] = [];
+      for (let k = 0; k < 32; k++) q.push(P(cx + rx * Math.cos((k / 32) * 2 * Math.PI), cy + ry * Math.sin((k / 32) * 2 * Math.PI)));
+      return <polygon points={pts(q)} fill="none" stroke={stroke} stroke-width={0.7} {...extra} />;
+    };
+    const rect = (x0: number, y0: number, x1: number, y1: number, extra: Record<string, string | number> = {}) => (
+      <polygon points={pts([P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)])} fill="none" stroke={stroke} stroke-width={0.6} {...extra} />
+    );
     switch (it.type) {
+      case 'waschmaschine':
+      case 'tumbler':
+        g.push(ell(it.w / 2, it.d / 2 + 20, 190, 190, it.type === 'tumbler' ? { 'stroke-dasharray': '4 2' } : {}));
+        break;
+      case 'waschturm':
+        g.push(line(c[0], c[2]));
+        g.push(line(c[1], c[3]));
+        g.push(ell(it.w / 2, it.d / 2, 190, 190));
+        break;
+      case 'putzschrank':
+      case 'buegelstation':
+      case 'bad_hoch':
+        g.push(line(c[0], c[2]));
+        g.push(line(c[1], c[3]));
+        break;
+      case 'waeschesammler':
+        for (let k = 0; k < 3; k++) g.push(ell((it.w * (k + 0.5)) / 3, it.d / 2, it.w / 7, it.w / 7));
+        break;
+      case 'trockenlift':
+        for (let k = 0; k < 6; k++) g.push(line(P(0, 40 + ((it.d - 80) * k) / 5), P(it.w, 40 + ((it.d - 80) * k) / 5), { 'stroke-dasharray': '6 3' }));
+        break;
+      case 'ausguss': {
+        g.push(rect(70, 70, it.w - 70, 470));
+        const tp = S(P(it.w / 2, 40));
+        g.push(<circle cx={tp.x} cy={tp.y} r={Math.max(1, 22 * k)} fill={stroke} />);
+        break;
+      }
+      case 'waschtisch':
+      case 'waschtisch_doppel': {
+        const n = CATALOG[it.type].basins ?? 1;
+        for (let j = 0; j < n; j++) {
+          const cx = (it.w * (j + 0.5)) / n;
+          const bw = Math.min(it.w / n - 160, 560);
+          g.push(ell(cx, 240, bw / 2, 170));
+          const tp = S(P(cx, 30));
+          g.push(<circle cx={tp.x} cy={tp.y} r={Math.max(1, 20 * k)} fill={stroke} />);
+        }
+        break;
+      }
+      case 'wc': {
+        g.push(line(P(0, 200), P(it.w, 200)));
+        g.push(ell(it.w / 2, 200 + 270, 180, 260));
+        g.push(ell(it.w / 2, 200 + 290, 120, 190));
+        break;
+      }
+      case 'dusche':
+      case 'dusche_walkin': {
+        g.push(line(c[0], c[2], { 'stroke-dasharray': '2 3' }));
+        g.push(line(c[1], c[3], { 'stroke-dasharray': '2 3' }));
+        g.push(rect(80, 50, it.w - 80, 120));
+        const glassTo = it.type === 'dusche' ? it.w : it.w - 650;
+        g.push(line(P(0, it.d - 5), P(glassTo, it.d - 5), { 'stroke-width': 2 }));
+        break;
+      }
+      case 'badewanne': {
+        const q: Pt[] = [];
+        const rx = (it.w - 140) / 2;
+        const ry = (it.d - 140) / 2;
+        for (let j = 0; j < 40; j++) {
+          const a = (j / 40) * 2 * Math.PI;
+          const cx = Math.cos(a);
+          const cy = Math.sin(a);
+          // A rounded rectangle: a superellipse.
+          q.push(P(it.w / 2 + rx * Math.sign(cx) * Math.abs(cx) ** 0.35, it.d / 2 + ry * Math.sign(cy) * Math.abs(cy) ** 0.35));
+        }
+        g.push(<polygon points={pts(q)} fill="none" stroke={stroke} stroke-width={0.7} />);
+        const dr = S(P(it.w - 200, it.d / 2));
+        g.push(<circle cx={dr.x} cy={dr.y} r={Math.max(1, 25 * k)} fill="none" stroke={stroke} stroke-width={0.6} />);
+        break;
+      }
+      case 'vorwand':
+        g.push(line(P(it.w / 2 - 220, it.d - 90), P(it.w / 2 + 220, it.d - 90), { 'stroke-dasharray': '3 2' }));
+        break;
+      case 'spiegelschrank':
+        g.push(line(P(0, it.d - 10), P(it.w, it.d - 10), { 'stroke-dasharray': '6 3' }));
+        break;
       case 'kuehlschrank':
       case 'hochschrank':
       case 'backofen_hoch':

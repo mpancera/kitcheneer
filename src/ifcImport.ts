@@ -170,6 +170,7 @@ export function roomFromSpace(model: IfcModel, expressId: number, fileName: stri
     wallThickness: 150,
     openings: [],
     source: fileName,
+    at: { x: Math.round(ox), y: Math.round(oy), z: Math.round(outline.floor) },
   };
   // Openings: windows and doors whose footprint lies on one of the room's walls.
   const byId = new Map<number, MeshData[]>();

@@ -6,6 +6,7 @@
 
 import { CATALOG, bandOf, uid, zRange, type Item, type ItemType } from '../model.js';
 import type { Finding } from '../checks.js';
+import { pkgOf } from '../packages/index.js';
 import { bom, chf, priceOf } from '../bom.js';
 import type { Store } from '../store.js';
 import { useMemo } from 'preact/hooks';
@@ -64,7 +65,7 @@ export function Inspector({ store, selected, onSelect, findings, focus, setFocus
           ))}
           {!findings.length && <p class="hint">Nichts zu prüfen.</p>}
         </div>
-        <p class="hint">Richtwerte aus der Küchenplanung, keine Normtexte. Klick zeigt das Element und die Strecke im Plan.</p>
+        <p class="hint">Richtwerte aus gängigen Planungshilfen, keine Normtexte. Klick zeigt das Element und die Strecke im Plan.</p>
       </section>
 
       <section class="stack">
@@ -86,7 +87,8 @@ function Selected({ it, store, onSelect }: { it: Item; store: Store; onSelect: (
   const band = bandOf(it);
   const [z0, z1] = zRange(it, s);
   const patch = (p: Partial<Item>) => set((pr) => ({ ...pr, items: pr.items.map((x) => (x.id === it.id ? { ...x, ...p } : x)) }));
-  const sameBand = (Object.keys(CATALOG) as ItemType[]).filter((t) => CATALOG[t].band === band || (band !== 'frei' && CATALOG[t].band !== 'frei' && CATALOG[t].band !== 'ober' && band !== 'ober'));
+  const offered = new Set<ItemType>([...pkgOf(project).library.flatMap((g) => g.types), it.type]);
+  const sameBand = [...offered].filter((t) => CATALOG[t].band === band || (band !== 'frei' && CATALOG[t].band !== 'frei' && CATALOG[t].band !== 'ober' && band !== 'ober'));
   const widths = [...new Set([...c.widths[s.system], it.w])].sort((a, b) => a - b);
   const free = c.custom || c.band === 'frei' || c.band === 'ober';
   return (
@@ -125,7 +127,7 @@ function Selected({ it, store, onSelect }: { it: Item; store: Store; onSelect: (
           Höhe
           <span class="unit" data-unit="cm"><input type="number" step={0.5} value={(z1 - z0) / 10} disabled={band === 'unter'} onChange={(e) => patch({ h: Math.round(Number((e.target as HTMLInputElement).value) * 10), z: z0 })} /></span>
         </label>
-        {(band === 'ober' || it.type === 'blende' || it.type === 'sitzbank') && (
+        {(band === 'ober' || band === 'wand' || it.type === 'blende' || it.type === 'sitzbank' || (band === 'hoch' && c.z !== undefined)) && (
           <label>
             Unterkante
             <span class="unit" data-unit="cm"><input type="number" step={0.5} value={z0 / 10} onChange={(e) => patch({ z: Math.round(Number((e.target as HTMLInputElement).value) * 10), h: z1 - z0 })} /></span>
