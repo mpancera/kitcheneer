@@ -7,6 +7,10 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { Project } from '../model.js';
 import { vendorsFor, type MatchStatus, type Offer, type Vendor } from '../vendors/index.js';
+import { PIECE_LABEL, frontCsv, frontList } from '../vendors/fronts.js';
+import { MAKERS, fromTotal } from '../vendors/makers.js';
+import { CATALOG } from '../model.js';
+import { download, fileSafe } from '../store.js';
 
 const cmTxt = (mm: number) => `${Math.round(mm / 10)}`;
 const STATUS: Record<MatchStatus, { label: string; color: string }> = {
@@ -104,6 +108,97 @@ function VendorCard({ v, project, onSelect, onVariant }: { v: Vendor; project: P
   );
 }
 
+const eur = (v: number) => `EUR ${v.toLocaleString('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function FrontsCard({ project, onSelect }: { project: Project; onSelect: (id: string) => void }) {
+  const list = useMemo(() => frontList(project), [project]);
+  if (!list.pieces.length) return null;
+  const label = (id: string) => {
+    const it = project.items.find((i) => i.id === id);
+    return it ? it.label ?? CATALOG[it.type].label : '';
+  };
+  return (
+    <div class="page vendor">
+      <div class="row spread">
+        <div>
+          <h2>Fronten für IKEA METOD</h2>
+          <p class="hint">
+            Die Fronten dieser Planung als Bestellliste: Türen, Schubladenfronten, Klappen, Abdeckseiten und Sockel in Breite × Höhe. Damit lässt sich bei IKEA oder bei einem Frontenhersteller bestellen oder eine Offerte einholen.
+          </p>
+        </div>
+        <div class="row noprint">
+          <span class="meta small">{list.fronts} Fronten · {list.sizes} Masse{list.custom ? ` · ${list.custom} Sondermass` : ''}</span>
+          <button onClick={() => download(`${fileSafe(project.name)}-fronten.csv`, '\ufeff' + frontCsv(project, list), 'text/csv;charset=utf-8')}>CSV</button>
+        </div>
+      </div>
+      {list.custom > 0 && (
+        <p class="hint" style={{ marginTop: 6 }}>
+          {list.custom} Teile weichen von den METOD-Standardmassen ab{project.settings.system === 'SMS' ? ': die Planung ist im SMS-Raster. Mit «Variante IKEA anlegen» unten wird sie auf METOD-Masse gebracht' : ''}. Viele Hersteller fertigen Sondermasse auf Anfrage.
+        </p>
+      )}
+      <table class="bom vendor-table">
+        <thead>
+          <tr><th /><th>Teil</th><th class="n">B × H cm</th><th class="n">Menge</th><th>Für</th></tr>
+        </thead>
+        <tbody>
+          {list.pieces.map((x, k) => (
+            <tr key={k} onClick={() => x.ids[0] && onSelect(x.ids[0])} style={{ cursor: x.ids.length ? 'pointer' : 'default' }}>
+              <td title={x.standard ? 'METOD-Standardmass' : 'Sondermass'}><i class="dot" style={{ background: x.standard ? 'var(--ok)' : 'var(--warn)' }} /></td>
+              <td>{PIECE_LABEL[x.kind]}</td>
+              <td class="n mono">{x.w} × {x.h}</td>
+              <td class="n">{x.qty}</td>
+              <td class="small">{[...new Set(x.ids.map(label))].join(', ') || (x.kind === 'sockel' ? 'Unter- und Hochschränke' : '')}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {list.skipped.length > 0 && <p class="hint" style={{ marginTop: 8 }}>Ohne METOD-Fronten: {list.skipped.join(' · ')}</p>}
+
+      <h3 style={{ marginTop: 18 }}>Frontenhersteller für IKEA</h3>
+      <table class="bom vendor-table">
+        <thead>
+          <tr><th>Hersteller</th><th>Für</th><th>Angebot</th><th>Preis</th><th>Diese Liste</th></tr>
+        </thead>
+        <tbody>
+          {MAKERS.map((m) => {
+            const t = fromTotal(m, list);
+            return (
+              <tr key={m.id}>
+                <td>
+                  <a href={m.metodUrl ?? m.url} target="_blank" rel="noopener noreferrer">{m.name}</a>
+                  {m.base && <div class="muted small">{m.base}</div>}
+                </td>
+                <td class="small">{m.unread ? '–' : m.ownSystem ? 'eigener Korpus, keine IKEA-Fronten auf der Seite' : m.systems.join(', ')}</td>
+                <td class="small">
+                  {m.unread ? 'Seite liess sich nicht automatisch lesen: bitte direkt ansehen.' : (
+                    <>
+                      {m.offers}
+                      <div class="muted">{m.styles}</div>
+                      <div class="muted">Lieferung: {m.ships}{m.lead ? ` · ${m.lead}` : ''}</div>
+                    </>
+                  )}
+                </td>
+                <td class="small">{m.pricing}{m.tiers ? <div class="muted">{m.tiers}</div> : null}</td>
+                <td class="small">
+                  {t ? (
+                    <>
+                      <strong>ab {eur(t.amount)}</strong>
+                      <div class="muted">{t.parts} Teile zu Einstiegspreisen{t.missing.length ? `, ohne ${t.missing.map((k) => PIECE_LABEL[k]).join(', ')}` : ''}; der Preis je Mass steht im Shop</div>
+                    </>
+                  ) : m.unread ? '' : <span class="muted">{m.order}</span>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p class="hint small" style={{ marginTop: 8 }}>
+        Kein Hersteller veröffentlicht Preise je Frontmass. «ab» rechnet die Liste mit dem Einstiegspreis je Teilart, wie ihn der Shop zeigt (Listenpreis, Stand 30.11.2026): eine Untergrenze, keine Offerte. Standardmasse nach der METOD-Grössenliste von Noremax.
+      </p>
+    </div>
+  );
+}
+
 export function VendorSheet({ project, onSelect, onVariant }: { project: Project; onSelect: (id: string) => void; onVariant: (p: Project, changes: string[]) => void }) {
   const vendors = vendorsFor(project.pkg);
   return (
@@ -114,6 +209,7 @@ export function VendorSheet({ project, onSelect, onVariant }: { project: Project
           {project.name}: Welche Elemente es fertig zu kaufen gibt, in welchem Mass, und was sich dafür an der Planung ändert. «Variante anlegen» legt den Raum ein zweites Mal an, auf die Masse des Anbieters gebracht, zum Vergleichen in Plan, 3D und Stückliste.
         </p>
       </div>
+      {(project.pkg ?? 'kueche') !== 'bad' && <FrontsCard project={project} onSelect={onSelect} />}
       {vendors.map((v) => <VendorCard key={v.id} v={v} project={project} onSelect={onSelect} onVariant={onVariant} />)}
       {!vendors.length && <div class="page"><p class="hint">Für diese Raumart ist noch kein Anbieter hinterlegt.</p></div>}
     </div>

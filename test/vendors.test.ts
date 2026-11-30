@@ -45,3 +45,24 @@ describe('suppliers', () => {
     }
   });
 });
+
+import { frontList } from '../src/vendors/fronts.js';
+import { MAKERS, fromTotal } from '../src/vendors/makers.js';
+
+describe('fronts for METOD', () => {
+  it('lists the fronts of the IKEA variant in standard METOD sizes', () => {
+    const q = ikea.adapt!(demoOf('kueche', 'SMS')).project;
+    const l = frontList(q);
+    console.log(l.pieces.map((x) => `${x.qty}× ${x.kind} ${x.w}x${x.h}${x.standard ? '' : ' SONDER'}`).join('\n'), '\n', l.skipped);
+    expect(l.fronts).toBeGreaterThan(20);
+    const odd = l.pieces.filter((x) => !x.standard && x.kind !== 'sockel');
+    expect(odd.map((x) => `${x.kind} ${x.w}x${x.h}`)).toEqual([]);
+    const fedde = fromTotal(MAKERS.find((m) => m.id === 'studiofedde')!, l)!;
+    expect(fedde.amount).toBeGreaterThan(0);
+  });
+
+  it('marks the SMS plan as made to measure', () => {
+    const l = frontList(demoOf('kueche', 'SMS'));
+    expect(l.custom).toBeGreaterThan(0);
+  });
+});
