@@ -1,0 +1,48 @@
+{
+  "name": "admp-interiors",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Interiors auf ifc-lite: Küche, Hauswirtschaft und Bad im Browser planen – Raum aus dem IFC, Bibliothek, Vorschläge, Prüfungen, Grundriss, Ansichten, 3D, Stückliste und IFC4. Standalone oder als Disziplin-Paket in ifc-lite.",
+  "type": "module",
+  "license": "MPL-2.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:single": "vite build --mode single",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:lib": "vite build --mode lib"
+  },
+  "dependencies": {
+    "@ifc-lite/geometry": "^8.4.0",
+    "@ifc-lite/wasm": "^13.1.0",
+    "lucide-preact": "^1.82.0",
+    "preact": "^11.2.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.29.13",
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  },
+  "module": "./dist-lib/admp-interiors.js",
+  "exports": {
+    ".": "./dist-lib/admp-interiors.js",
+    "./style.css": "./dist-lib/admp-interiors.css"
+  },
+  "files": [
+    "dist-lib",
+    "LICENSE",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@ifc-lite/geometry": ">=8.4.0",
+    "@ifc-lite/wasm": ">=13.1.0"
+  }
+}
