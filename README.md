@@ -51,6 +51,17 @@ sich Plan, 3D, Prüfung und Stückliste der beiden Fassungen vergleichen.
 | **IKEA** | Küche, Hauswirtschaft, Bad | METOD: Breiten 20–80 cm, Korpus 80 cm auf 8 cm Beinen, Oberschränke 37 cm tief, Hochschränke 200/220 cm. GODMORGON: Waschbeckenschränke 40–100 cm, Spiegel- und Hochschrank. |
 | **Waschturm.de** | Hauswirtschaft, Bad | Schränke, die Waschmaschine und Trockner erhöhen: Original (eine Maschine), Slimline (übereinander), Twin (nebeneinander), Schrankwand. Die Auswahl richtet sich nach Raumhöhe und freier Wandlänge, Preise in EUR. |
 
+**Fronten für IKEA METOD**: Für Küche und Hauswirtschaft listet der Reiter
+alle Fronten der Planung in Breite × Höhe. Das sind Türen, Schubladenfronten,
+Klappen, Geschirrspülerfronten, Abdeckseiten an offenen Enden und Sockel. Jedes
+Teil ist als METOD-Standardmass oder als Sondermass markiert, und die Liste
+lässt sich als CSV laden, um Offerten einzuholen. Daneben stehen die
+Frontenhersteller für IKEA-Korpusse: Studio Fedde, Noremax, Superfront,
+neuvermöbelt, Reform und Koak Design. Für jeden ist vermerkt, für welche
+Systeme er liefert, was er anbietet, wohin er liefert und wie er seine Preise
+angibt. Wo der Shop einen Einstiegspreis je Teilart zeigt, wird die Liste
+damit als Untergrenze gerechnet. Preise je Frontmass veröffentlicht keiner.
+
 Die Masse stammen von den Seiten der Anbieter und sind mit Datum hinterlegt
 (`src/vendors/`). Keiner der beiden Anbieter hat eine offene Schnittstelle.
 Preise und Lieferbarkeit gelten deshalb im Shop. Ein weiterer Anbieter ist
